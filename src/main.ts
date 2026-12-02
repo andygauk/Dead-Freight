@@ -18,9 +18,11 @@ import { hostage, prop, type Item } from './mission';
 import { updateGuards, type Noise } from './stealth';
 import * as ui from './ui';
 import { RenderBudget } from './render-budget';
+import { loadGuardAsset } from './guard-asset';
 
 const { byId, overlay } = ui;
 type Mode = 'menu' | 'settings' | 'controls' | 'play' | 'pause' | 'map' | 'log' | 'puzzle' | 'failure' | 'results' | 'insertion' | 'extraction';
+const arrowKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
 const inputMovement = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'];
 const hud = byId('hud');
 const limit = T.MathUtils.clamp;
@@ -40,6 +42,7 @@ export class Game {
   spy = new Figure('spy');
   helo = helicopter();
   guardList: Guard[] = [];
+  private guardAsset?: T.Object3D;
   items: Item[] = [];
   hostages: { flag: string; figure: Figure }[] = [];
   effects: { object: T.Object3D; expires: number }[] = [];
@@ -91,6 +94,7 @@ export class Game {
   private needsRender = true;
   private capturePending = false;
   private captureFailed = false;
+  private keyboardCamera = false;
   private boom = 1;
   private shoulder = new T.Vector3();
   private focus = new T.Vector3();
@@ -121,6 +125,14 @@ export class Game {
     this.resize();
     this.controls();
     this.showMenu();
+    void loadGuardAsset().then(asset => {
+      this.guardAsset = asset;
+      for (const guard of this.guardList) {
+        guard.figure.useGuardAsset(asset, Boolean(guard.spec.melee));
+        guard.figure.animate(this.activeClock, guard.speed, false, guard.state === 'Engaging', 0, 0, guard.dead);
+      }
+      this.needsRender = true;
+    }).catch(error => console.warn('Guard model unavailable.', error));
     requestAnimationFrame(this.frame);
   }
   resize = () => {
@@ -140,7 +152,7 @@ export class Game {
     this.renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
     this.renderer.domElement.addEventListener('mousedown', e => {
       if (!this.playing) return;
-      if (document.pointerLockElement !== this.renderer.domElement) {
+      if (!this.keyboardCamera && document.pointerLockElement !== this.renderer.domElement) {
         this.lock();
         return;
       }
@@ -163,12 +175,11 @@ export class Game {
     addEventListener('mousemove', e => {
       if (!this.playing || document.pointerLockElement !== this.renderer.domElement || !Number.isFinite(e.movementX + e.movementY)) return;
       const scale = this.settings.sensitivity * (this.perspective === 3 ? .00062 : this.perspective === 2 ? .00155 : .0022) * (this.aiming ? .67 : 1);
-      this.save.yaw -= e.movementX * scale;
-      this.pitch = limit(this.pitch - e.movementY * scale, -1.41, 1.34);
+      this.look(-e.movementX * scale, -e.movementY * scale);
     });
     addEventListener('keydown', e => {
       if (this.playing || this.mode === 'puzzle' || this.mode === 'insertion') {
-        if (inputMovement.includes(e.code) || ['Space','Tab','KeyM','KeyE','KeyF','KeyR','Escape'].includes(e.code)) e.preventDefault();
+        if (inputMovement.includes(e.code) || arrowKeys.includes(e.code) || ['Space','Tab','KeyM','KeyE','KeyF','KeyR','Escape'].includes(e.code)) e.preventDefault();
       }
       this.keys.add(e.code);
       if (e.repeat) return;
@@ -218,7 +229,8 @@ export class Game {
         case 'restart': if (this.checkpoint) { this.load(this.checkpoint); this.resume(); } break;
         case 'menu': this.showMenu(); break;
         case 'back': this.back(); break;
-        case 'resume': this.resume(); break;
+        case 'resume': this.resume(this.mode === 'pause' ? false : this.keyboardCamera); break;
+        case 'keyboard-camera': this.resume(true); break;
         case 'controls': this.returnMode = this.mode; this.mode = 'controls'; ui.controlsScreen(); break;
         case 'settings': this.returnMode = this.mode; this.mode = 'settings'; ui.settingsScreen(this.settings); break;
         case 'audio': this.audio.start(this.settings.volume); this.audio.active(!this.audio.audioEnabled, this.settings.volume); this.showMenu(); break;
@@ -278,7 +290,7 @@ export class Game {
   }
   pause(message?: string) {
     this.pauseFor('pause');
-    ui.pauseScreen(this.save, message);
+    ui.pauseScreen(this.save, message, this.captureFailed || this.keyboardCamera);
   }
   showMap(deck: Deck) {
     this.pauseFor('map');
@@ -292,11 +304,23 @@ export class Game {
     if (this.flags.includes('seal')) notes.push('Seal record · CR–07');
     byId('mapIntel').textContent = notes.join('  /  ') || 'Explore the ship to reveal its layout.';
   }
-  resume() {
+  resume(keyboardCamera = this.keyboardCamera) {
     this.captureFailed = false;
+    this.keyboardCamera = keyboardCamera;
     this.audio.start(this.settings.volume);
     this.beginPlay();
-    this.lock();
+    if (keyboardCamera) this.renderer.domElement.focus({ preventScroll: true });
+    else this.lock();
+  }
+  look(yaw: number, pitch: number) {
+    this.save.yaw += yaw;
+    this.pitch = limit(this.pitch + pitch, -1.41, 1.34);
+  }
+  private panWithKeys(dt: number) {
+    const horizontal = Number(this.keys.has('ArrowLeft')) - Number(this.keys.has('ArrowRight'));
+    const vertical = Number(this.keys.has('ArrowUp')) - Number(this.keys.has('ArrowDown'));
+    const rate = (this.perspective === 3 ? .49 : this.perspective === 2 ? 1.1 : 1.78) * (this.aiming ? .72 : 1);
+    this.look(horizontal * rate * dt, vertical * rate * dt * .78);
   }
   beginPlay() {
     this.mode = 'play';
@@ -309,6 +333,7 @@ export class Game {
     if (this.captureFailed) this.pause('Mouse capture was blocked. Resume to try again.');
   }
   newOperation() {
+    this.keyboardCamera = false;
     this.load(fresh(this.settings.difficulty));
     this.persist();
     this.mode = 'insertion';
@@ -348,6 +373,7 @@ export class Game {
       if (corpse) guard.position.set(corpse[1], heights[corpse[3]], corpse[2]);
       guard.figure.root.visible = guard.dead ? Boolean(corpse) : (def.tier ?? 0) <= this.tier;
       guard.active = guard.figure.root.visible && !guard.dead;
+      if (this.guardAsset) guard.figure.useGuardAsset(this.guardAsset, Boolean(def.melee));
       guard.figure.animate(0, 0, false, false, 0, 0, guard.dead);
       this.world.scene.add(guard.figure.root);
       return guard;
@@ -938,8 +964,10 @@ export class Game {
       this.save.time -= dt;
       if (this.save.time <= 0) { this.fail('The isolation window closed'); return; }
     }
-    if (this.playing) this.move(dt);
-    else this.speed = 0;
+    if (this.playing) {
+      this.panWithKeys(dt);
+      this.move(dt);
+    } else this.speed = 0;
     this.updateCamera(dt);
     this.audio.listener(this.eye, this.forward, this.save.deck === 1, this.save.danger);
     if (this.playing && this.firing && (this.equipped === 'smg' || this.equipped === 'rifle')) this.fire();

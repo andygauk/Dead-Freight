@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mesh } from './world';
 import { heights, type Deck, type WeaponId } from './data';
@@ -14,6 +15,9 @@ function soft(...args: Parameters<typeof mesh>) {
   object.geometry = rounded;
   return object;
 }
+
+const guardJointNames = ['chest', 'head', 'arm_l', 'arm_r', 'fore_l', 'fore_r', 'thigh_l', 'thigh_r', 'shin_l', 'shin_r', 'foot_l', 'foot_r', 'hand_r'] as const;
+type GuardJoint = typeof guardJointNames[number];
 
 export class Figure {
   root = new T.Group();
@@ -69,6 +73,31 @@ export class Figure {
     this.body.traverse(object => { if (object instanceof T.Mesh) object.castShadow = true; });
   }
   private held?: T.Group;
+  private guardJoints?: Record<GuardJoint, T.Object3D>;
+  useGuardAsset(asset: T.Object3D, melee: boolean) {
+    const model = cloneSkeleton(asset);
+    const joints = Object.fromEntries(guardJointNames.map(name => [name, model.getObjectByName(name)]));
+    if (Object.values(joints).some(joint => !joint)) return;
+    this.guardJoints = joints as Record<GuardJoint, T.Object3D>;
+    model.traverse(object => {
+      if (object instanceof T.SkinnedMesh) {
+        object.castShadow = true;
+        // The rest-pose bounds can exclude the animated feet or an aimed arm.
+        object.boundingSphere = new T.Sphere(new T.Vector3(0, .9, 0), 1.24);
+      }
+    });
+    this.body.clear();
+    this.body.add(model);
+    if (melee) this.body.add(soft(.048, .34, .052, '#46585d', .185, .86, .061));
+    if (this.held) {
+      this.held.position.set(.006, -.025, -.041);
+      this.guardJoints.hand_r.add(this.held);
+    }
+  }
+  turnHead(yaw: number) {
+    this.head.rotation.y = yaw;
+    if (this.guardJoints) this.guardJoints.head.rotation.y = yaw - this.guardJoints.chest.rotation.y;
+  }
   private baton = soft(.072, .072, .51, '#4d605f', .025, -.48, -.23);
   displayBaton(using: boolean) {
     if (!this.baton.parent) this.arms[1].add(this.baton);
@@ -89,6 +118,28 @@ export class Figure {
     this.body.position.y = dead ? .22 : crouch ? -.31 : Math.sin(time * 8) * Math.min(speed * .012, .047);
     this.body.rotation.z = dead ? 1.53 : 0;
     this.body.rotation.x = dead ? 0 : crouch ? -.12 : speed > 4 ? -.17 : 0;
+    const rig = this.guardJoints;
+    if (rig) {
+      const phase = time * (speed > 4 ? 11 : 8);
+      const travel = Math.min(.72, speed * .25);
+      const step = Math.sin(phase) * travel;
+      const leftKnee = Math.max(0, Math.sin(phase - .65)) * travel * .83;
+      const rightKnee = Math.max(0, -Math.sin(phase - .65)) * travel * .83;
+      rig.chest.rotation.y = dead ? 0 : -step * .17;
+      rig.thigh_l.rotation.x = step + (crouch ? .4 : 0);
+      rig.thigh_r.rotation.x = -step + (crouch ? .4 : 0);
+      rig.shin_l.rotation.x = -leftKnee - (crouch ? .53 : 0);
+      rig.shin_r.rotation.x = -rightKnee - (crouch ? .53 : 0);
+      rig.foot_l.rotation.x = Math.max(-.25, -step + leftKnee);
+      rig.foot_r.rotation.x = Math.max(-.25, step + rightKnee);
+      rig.arm_l.rotation.set(aiming ? 1.08 : .14 - step * .46, aiming ? -.45 : 0, aiming ? .29 : 0);
+      rig.arm_r.rotation.set(aiming ? 1.27 - kick : .25 + step * .36 + punch, aiming ? .20 : 0, -punch * .7);
+      rig.fore_l.rotation.set(aiming ? .42 : .16, aiming ? -.26 : 0, 0);
+      rig.fore_r.rotation.x = aiming ? .24 + kick * .4 : .10;
+      // Counter the chest swing so the visible head matches the AI's gaze.
+      rig.head.rotation.y = this.head.rotation.y - rig.chest.rotation.y;
+      return;
+    }
     this.legs[0].rotation.x = stride + (crouch ? .38 : 0);
     this.legs[1].rotation.x = -stride + (crouch ? .38 : 0);
     this.arms[0].rotation.x = aiming ? 1.05 : .13 - stride * .45;
@@ -122,6 +173,7 @@ export class Guard {
   hp = 75;
   awareness = 0;
   yaw = 0;
+  headYaw = 0;
   dead = false;
   time = 0;
   lastShot = -100;

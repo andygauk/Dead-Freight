@@ -51,7 +51,7 @@ export function write(key: string, value: unknown) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Private browsing may disable storage. */ }
 }
 export const controls = [
-  ['W A S D', 'Move'], ['Mouse', 'Look and aim'], ['Left mouse', 'Fire'],
+  ['W A S D', 'Move'], ['Mouse / ↑ ↓ ← →', 'Look and aim'], ['Left mouse', 'Fire'],
   ['Right mouse', 'Steady aim'], ['SPACE', 'Cycle perspective'], ['SHIFT', 'Sprint'], ['CTRL', 'Crouch'],
   ['E', 'Interact'], ['F', 'Melee'], ['R', 'Reload'], ['1–4', 'Select weapon'], ['M', 'Ship map'],
   ['TAB', 'Mission log'], ['ESC', 'Pause'],

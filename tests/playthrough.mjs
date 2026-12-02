@@ -56,6 +56,7 @@ try {
   if (process.env.DEAD_FREIGHT_SHOTS) await page.screenshot({ path: '/tmp/dead-freight-menu.png' });
   await page.getByRole('button', { name: 'Controls', exact: true }).click();
   await page.getByText('Cycle perspective').waitFor();
+  await page.getByText('Mouse / ↑ ↓ ← →', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByLabel('Graphics quality').selectOption('Low');
@@ -74,6 +75,23 @@ try {
   await page.keyboard.press('Space');
   await page.waitForFunction(() => document.pointerLockElement?.tagName === 'CANVAS');
   assert.deepEqual(await page.evaluate(() => window.captureAttempts), [true, false]);
+  await page.waitForFunction(() => {
+    const guard = testGame.guardList[0];
+    return guard?.figure.root.getObjectByName('Blackwater_Mercenary')?.isSkinnedMesh;
+  });
+  const initialAim = await page.evaluate(() => ({
+    yaw: testGame.save.yaw, pitch: testGame.pitch, x: testGame.save.x, z: testGame.save.z,
+  }));
+  await page.keyboard.down('ArrowRight');
+  await page.keyboard.down('ArrowUp');
+  const keyAim = await page.evaluate(() => {
+    testGame.simulate(.10);
+    return { yaw: testGame.save.yaw, pitch: testGame.pitch, x: testGame.save.x, z: testGame.save.z };
+  });
+  await page.keyboard.up('ArrowRight');
+  await page.keyboard.up('ArrowUp');
+  assert(keyAim.yaw < initialAim.yaw - .12 && keyAim.pitch > initialAim.pitch + .10);
+  assert.deepEqual([keyAim.x, keyAim.z], [initialAim.x, initialAim.z]);
   await page.evaluate(() => {
     const { camera, renderBudget, world } = testGame;
     const check = (value, note) => { if (!value) throw new Error(note); };
@@ -125,6 +143,28 @@ try {
       testGame.renderer.render(testGame.world.scene, testGame.camera);
     });
     await page.screenshot({ path: '/tmp/dead-freight-game.png' });
+    const orientation = await page.evaluate(() => {
+      const g = testGame;
+      const guard = g.guardList[0];
+      const oldYaw = guard.figure.root.rotation.y;
+      guard.figure.root.rotation.y = Math.PI;
+      guard.figure.turnHead(-.39);
+      g.spy.root.visible = false;
+      g.camera.position.set(guard.position.x + .75, 1.57, guard.position.z + 2.25);
+      g.camera.lookAt(guard.position.x, 1.47, guard.position.z);
+      g.world.update(1, .016, 0, 'Balanced', g.camera.position);
+      g.renderer.render(g.world.scene, g.camera);
+      document.getElementById('hud').hidden = true;
+      return oldYaw;
+    });
+    await page.screenshot({ path: '/tmp/dead-freight-guard-in-game.png' });
+    await page.evaluate(oldYaw => {
+      const guard = testGame.guardList[0];
+      guard.figure.root.rotation.y = oldYaw;
+      guard.figure.turnHead(guard.headYaw);
+      document.getElementById('hud').hidden = false;
+      testGame.updateCamera(0, true);
+    }, orientation);
   }
   const result = await page.evaluate(() => {
     const g = window.testGame;
@@ -254,6 +294,17 @@ try {
     const check = (value, note) => { if (!value) throw new Error(note); };
     const [patrol] = g.guardList;
     check(g.world.navigation({ x: -6.4, z: 28 }, { x: -2.3, z: 28 }, 0).length >= 4, 'Patrol navigation goes around cover');
+    patrol.yaw = Math.atan2(patrol.position.x - g.save.x, patrol.position.z - g.save.z) + 1.1;
+    patrol.headYaw = .52;
+    g.simulate(.025);
+    const away = patrol.awareness;
+    patrol.headYaw = -.52;
+    g.simulate(.025);
+    check(away === 0 && patrol.awareness > 0, 'Patrol vision follows the visible head turn rather than only the torso');
+    const head = patrol.figure.root.getObjectByName('head');
+    const chest = patrol.figure.root.getObjectByName('chest');
+    check(head?.isBone && Math.abs(head.rotation.y + chest.rotation.y - patrol.headYaw) < .0001, 'The animated Blender head matches the gaze offset');
+    patrol.awareness = 0;
     patrol.yaw = 0;
     g.emitNoise(g.spy.root.position, 0, 22, 'another-guard');
     g.simulate(.05);
@@ -291,6 +342,18 @@ try {
     testGame.simulate(.05);
   });
   await page.getByText('The isolation window closed.', { exact: false }).waitFor();
+  await page.getByRole('button', { name: 'Main Menu' }).click();
+  await page.evaluate(() => {
+    testGame.renderer.domElement.requestPointerLock = () => Promise.reject(new DOMException('Capture denied', 'NotAllowedError'));
+  });
+  await page.getByRole('button', { name: 'New Operation' }).click();
+  await page.keyboard.press('Space');
+  await page.getByText('Mouse capture was blocked. Resume to try again.').waitFor();
+  await page.getByRole('button', { name: 'Use Keyboard Camera' }).click();
+  await page.keyboard.down('ArrowLeft');
+  await page.evaluate(() => testGame.simulate(.10));
+  await page.keyboard.up('ArrowLeft');
+  assert(await page.evaluate(() => document.pointerLockElement === null && testGame.playing && testGame.save.yaw > .12));
   assert.deepEqual(errors, []);
   console.log('Passed browser playthrough, checkpoint restart, guard escalation, weapon sights, scope, timer and extraction.', result);
 } finally {

@@ -5,7 +5,19 @@ import type { Deck } from './data';
 
 export type Noise = { x: number; z: number; deck: Deck; radius: number; source: string; until: number };
 const height = new T.Vector3(0, 1.47, 0);
+const eyeHeight = new T.Vector3(0, 1.67, 0);
 const distance = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+function gaze(guard: Guard, now: number, dt: number) {
+  const scanning = guard.state === 'Searching' || guard.state === 'Idle';
+  const focus = ['Suspicious', 'Alerted', 'Engaging', 'Investigating'].includes(guard.state) ? guard.contact : undefined;
+  let desired = Math.sin(now * (scanning ? 1.7 : 1.1) + guard.spec.x * .67 + guard.spec.z * .24)
+    * (scanning ? .36 : .12);
+  if (focus) {
+    const angle = Math.atan2(guard.position.x - focus.x, guard.position.z - focus.z) - guard.yaw;
+    desired = T.MathUtils.clamp(Math.atan2(Math.sin(angle), Math.cos(angle)), -.62, .62);
+  }
+  guard.headYaw = T.MathUtils.damp(guard.headYaw, desired, 9, dt);
+}
 function face(guard: Guard, point: { x: number; z: number }, dt: number) {
   const yaw = Math.atan2(guard.position.x - point.x, guard.position.z - point.z);
   const difference = Math.atan2(Math.sin(yaw - guard.yaw), Math.cos(yaw - guard.yaw));
@@ -70,7 +82,7 @@ export function updateGuards(game: Game, dt: number) {
   for (const guard of game.guardList) {
     if (guard.dead || !playing || (game.mode !== 'play' && game.mode !== 'puzzle')) continue;
     const at = guard.position, deck = guard.spec.deck, range = distance(at, player);
-    const eye = at.clone().add(height);
+    const eye = at.clone().add(eyeHeight);
     if (!guard.active) {
       if ((guard.spec.tier ?? 0) > tier) continue;
       // Reserve units become active while behind cover or outside the player's view.
@@ -81,7 +93,9 @@ export function updateGuards(game: Game, dt: number) {
     }
     const sameDeck = deck === player.deck && Math.abs(game.eye.y - eye.y) < 3.1;
     const dx = player.x - at.x, dz = player.z - at.z;
-    const vision = (-Math.sin(guard.yaw) * dx - Math.cos(guard.yaw) * dz) / Math.max(.01, range);
+    gaze(guard, now, dt);
+    const gazeYaw = guard.yaw + guard.headYaw;
+    const vision = (-Math.sin(gazeYaw) * dx - Math.cos(gazeYaw) * dz) / Math.max(.01, range);
     const angle = Math.max(.25, .61 - tier * .071);
     const sightRange = (game.crouch ? 9.8 : 15) + tier * 2.5;
     const visible = sameDeck && range < sightRange && (vision > angle || range < 1.65 || (guard.state === 'Engaging' && vision > -.12))
@@ -127,7 +141,7 @@ export function updateGuards(game: Game, dt: number) {
     if (now % .75 < dt && !['Alerted','Engaging'].includes(guard.state)) for (const body of game.guardList) {
       if (!body.dead || deck !== body.spec.deck || guard.seenBodies.has(body.spec.id) || distance(at, body.position) > 7.8) continue;
       const d = body.position.clone().sub(at).normalize();
-      if (-Math.sin(guard.yaw) * d.x - Math.cos(guard.yaw) * d.z < .12 || game.world.obstruction(eye, body.position.clone().add(new T.Vector3(0,.25,0))) < .95) continue;
+      if (-Math.sin(gazeYaw) * d.x - Math.cos(gazeYaw) * d.z < .12 || game.world.obstruction(eye, body.position.clone().add(new T.Vector3(0,.25,0))) < .95) continue;
       guard.seenBodies.add(body.spec.id);
       guard.state = 'Searching';
       guard.time = 5.9;
@@ -207,6 +221,7 @@ export function updateGuards(game: Game, dt: number) {
         break;
       }
     }
+    guard.figure.turnHead(guard.headYaw);
     guard.figure.animate(now, guard.speed, false, guard.state === 'Engaging' || guard.state === 'Alerted', Math.max(0, 1 - (now - guard.lastShot) * 7) * .22);
   }
 }

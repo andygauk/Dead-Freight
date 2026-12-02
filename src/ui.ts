@@ -45,7 +45,7 @@ export function screen(kicker: string, title: string, inner: string, returnActio
     ${returnAction ? `<button class="outline back" data-action="${returnAction}">${returnLabel}</button>` : ''}</section>`;
 }
 export function controlsScreen() {
-  screen('FIELD MANUAL', 'Controls', `<div class="control-grid">${controls.map(([key, action]) => `<div><kbd>${key}</kbd><span>${action}</span></div>`).join('')}</div><p class="panel-note">Click the game view to capture the mouse. Escape releases it and pauses the operation.</p>`);
+  screen('FIELD MANUAL', 'Controls', `<div class="control-grid">${controls.map(([key, action]) => `<div><kbd>${key}</kbd><span>${action}</span></div>`).join('')}</div><p class="panel-note">Use the mouse or arrow keys to turn and aim. Escape pauses and releases the mouse.</p>`);
 }
 export function settingsScreen(settings: Settings) {
   screen('SYSTEM OPTIONS', 'Settings', `<div class="settings-grid">
@@ -53,9 +53,9 @@ export function settingsScreen(settings: Settings) {
     <label for="sensitivity">Mouse sensitivity</label><div class="slider"><input id="sensitivity" data-setting="sensitivity" type="range" min=".35" max="2.5" step=".05" value="${settings.sensitivity}"><output id="sensOut">${settings.sensitivity.toFixed(2)}</output></div>
     <label for="volume">Audio volume</label><div class="slider"><input id="volume" data-setting="volume" type="range" min="0" max="1" step=".05" value="${settings.volume}"><output id="volumeOut">${Math.round(settings.volume * 100)}%</output></div></div><p class="panel-note">Balanced and High lower render resolution during sustained frame drops.</p>`);
 }
-export function pauseScreen(save: Save, message?: string) {
+export function pauseScreen(save: Save, message?: string, keyboardOption = false) {
   screen('OPERATION SUSPENDED', 'Paused', `<p class="panel-note">Mission ${save.mission + 1} / ${missions[save.mission].name}</p>${message ? `<p class="panel-note" role="status">${message}</p>` : ''}<div class="pause-actions">
-    <button class="primary" data-action="resume">${resume}<span>Resume Operation</span></button><div class="small-actions">${buttons()}</div>
+    <button class="primary" data-action="resume">${resume}<span>Resume Operation</span></button>${keyboardOption ? '<button class="outline" data-action="keyboard-camera">Use Keyboard Camera</button>' : ''}<div class="small-actions">${buttons()}</div>
     <button class="outline" data-action="menu">Main Menu</button></div>`, '');
 }
 export function mapScreen(deck: number) {
