@@ -6,6 +6,7 @@ import { chromium } from 'playwright';
 import { build } from 'vite';
 
 const dist = await mkdtemp(join(tmpdir(), 'dead-freight-test-'));
+const baseUrl = new URL('https://dead-freight.test/Dead-Freight/');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 let browser;
 try {
@@ -31,8 +32,8 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   // Serve the static build through the browser fixture without a network listener.
-  await page.route('https://dead-freight.test/**', async route => {
-    const path = new URL(route.request().url()).pathname.slice(1) || 'index.html';
+  await page.route(baseUrl.href + '**', async route => {
+    const path = new URL(route.request().url()).pathname.slice(baseUrl.pathname.length) || 'index.html';
     try { await route.fulfill({ contentType: types[extname(path)], body: await readFile(join(dist, path)) }); }
     catch { await route.fulfill({ status: 404, body: 'Missing test asset' }); }
   });
@@ -43,12 +44,12 @@ try {
       return raf(callback);
     };
   });
-  await page.goto('https://dead-freight.test/');
+  await page.goto(baseUrl.href);
   assert.equal(await page.evaluate(() => document.getElementById('unsupported').hidden), true, errors.join(' / '));
   await page.getByRole('heading', { name: /DEAD\s*FREIGHT/i }).waitFor();
   const art = await page.evaluate(async () => {
     const image = new Image();
-    image.src = '/night-watch.webp';
+    image.src = './night-watch.webp';
     await image.decode();
     return image.naturalWidth;
   });
