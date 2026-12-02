@@ -51,6 +51,7 @@ export function settingsScreen(settings: Settings) {
   screen('SYSTEM OPTIONS', 'Settings', `<div class="settings-grid">
     <label for="quality">Graphics quality</label><select id="quality" data-setting="quality">${['Low', 'Balanced', 'High'].map(q => `<option ${q === settings.quality ? 'selected' : ''}>${q}</option>`).join('')}</select>
     <label for="sensitivity">Mouse sensitivity</label><div class="slider"><input id="sensitivity" data-setting="sensitivity" type="range" min=".35" max="2.5" step=".05" value="${settings.sensitivity}"><output id="sensOut">${settings.sensitivity.toFixed(2)}</output></div>
+    <label for="motion">Camera motion</label><div class="slider"><input id="motion" data-setting="motion" type="range" min="0" max="1" step=".05" value="${settings.motion}"><output id="motionOut">${Math.round(settings.motion * 100)}%</output></div>
     <label for="volume">Audio volume</label><div class="slider"><input id="volume" data-setting="volume" type="range" min="0" max="1" step=".05" value="${settings.volume}"><output id="volumeOut">${Math.round(settings.volume * 100)}%</output></div></div><p class="panel-note">Balanced and High lower render resolution during sustained frame drops.</p>`);
 }
 export function pauseScreen(save: Save, message?: string, keyboardOption = false) {
@@ -83,7 +84,8 @@ export function results(save: Save) {
   const score = 100 - save.danger * .55 + s.optional * 3 + Math.min(s.intel, 6) * 1.5 + save.health * .08 - s.shots * .10;
   const rating = score >= 98 ? 'Ghost' : score >= 83 ? 'Specialist' : score >= 66 ? 'Operative' : 'Survivor';
   const rows = [['Completion time', clock(s.seconds)], ['Enemies defeated', s.kills], ['Crew rescued', s.rescues], ['Intelligence collected', s.intel], ['Shots fired', s.shots], ['Accuracy', accuracy + '%'], ['Final danger', Math.round(save.danger) + '%'], ['Optional objectives', s.optional]];
-  screen('EXTRACTION CONFIRMED', 'Operation Complete', `<div class="rating"><span>PERFORMANCE RATING</span><strong>${rating}</strong></div><dl class="report">${rows.map(([key, value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl><button class="primary" data-action="menu">Main Menu</button>`, '');
+  const chart = deckNames.map((deck, i) => `<figure><canvas id="debrief-${i}" width="150" height="136" role="img" aria-label="${deck} coverage"></canvas><figcaption>${deck}</figcaption></figure>`).join('');
+  screen('EXTRACTION CONFIRMED', 'Operation Complete', `<div class="rating"><span>PERFORMANCE RATING</span><strong>${rating}</strong></div><dl class="report">${rows.map(([key, value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl><section class="debrief"><h3>Decks explored</h3><div>${chart}</div></section><button class="primary" data-action="menu">Main Menu</button>`, '');
 }
 export const glyphs = ['◆', '●', '▲', '✦'];
 export function puzzleScreen(pattern: number[], progress: number, time: number, error: boolean) {

@@ -25,7 +25,7 @@ export const difficulties = {
 } as const;
 export type Difficulty = keyof typeof difficulties;
 export const states = ['Unaware', 'Suspicious', 'Searching', 'High alert', 'Lockdown'];
-export const settingsDefaults = { quality: 'Balanced', sensitivity: 1, volume: .65, difficulty: 'Agent' as Difficulty };
+export const settingsDefaults = { quality: 'Balanced', sensitivity: 1, motion: .65, volume: .65, difficulty: 'Agent' as Difficulty };
 export type Settings = typeof settingsDefaults;
 export type Stats = { seconds: number; kills: number; rescues: number; intel: number; shots: number; hits: number; optional: number };
 export type Save = {

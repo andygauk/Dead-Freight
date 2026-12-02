@@ -4,6 +4,7 @@ Run from the repository root with blender -b -t 2 -P art/build_guard.py.
 Coordinate system: +Z up, +Y forward. Heights are in metres.
 """
 import math
+import sys
 from pathlib import Path
 
 import bpy
@@ -11,6 +12,16 @@ from mathutils import Vector
 
 ROOT = Path(__file__).resolve().parent.parent
 TAU = math.tau
+role = sys.argv[sys.argv.index('--') + 1] if '--' in sys.argv else 'guard'
+names = {
+    'guard': 'Blackwater Mercenary', 'operative': 'Blackwater Operative',
+    'deckhand': 'Blackwater Deckhand', 'engineer': 'Blackwater Engineer',
+    'vale': 'Captain Vale', 'response': 'Blackwater Response',
+    'lookout': 'Blackwater Lookout',
+}
+if role not in names:
+    raise SystemExit(f"Unknown character role: {role}")
+civilian = role in ('deckhand', 'engineer', 'vale')
 bpy.ops.wm.read_factory_settings(use_empty=True)
 
 vertices, faces, colors, groups = [], [], [], {}
@@ -23,6 +34,31 @@ palette = {
     "red_patch": "9b4636", "patch_thread": "bb8e72", "metal": "7e8b84",
     "eye": "a39c8d", "iris": "5b4a37", "pupil": "201c1a", "lid": "795645",
 }
+
+# Colours are baked as vertex tints. Each export uses a single draw material.
+wardrobe = {
+    'operative': dict(jacket='364955', jacket_seam='60737c', pants='303b42',
+                      pants_seam='48565c', rig='263741', rig_trim='596e77',
+                      webbing='626d65', pouch='465a61', red_patch='ba7042',
+                      patch_thread='e0bea0', skin_light='b58c76', hair='392a23'),
+    'deckhand': dict(jacket='ab6443', jacket_seam='db9564', pants='263f50',
+                     pants_seam='3d6976', rig_trim='efad66', webbing='657075',
+                     skin='754c3d', skin_light='9d6a51', skin_shadow='463330'),
+    'engineer': dict(jacket='7a8479', jacket_seam='5b6a68', pants='555d58',
+                     pants_seam='929086', rig_trim='b79864', webbing='787467',
+                     skin_light='b68362', hair='4b4540'),
+    'vale': dict(jacket='304b61', jacket_seam='58788c', pants='273b4c',
+                 pants_seam='405465', rig_trim='dad8cd', webbing='303a44',
+                 skin_light='be9984', hair='a5a9a0', knit='23303d', knit_rim='353e4a'),
+    'response': dict(jacket='4b5159', jacket_seam='656e70', pants='343d46',
+                     pants_seam='59666d', rig='242e35', rig_trim='657077',
+                     webbing='5b646a', pouch='414e56', knit='3c494e', knit_rim='293239'),
+    'lookout': dict(jacket='7d6653', jacket_seam='9c7f65', pants='433e3e',
+                    pants_seam='6a5c56', rig='4c4943', rig_trim='6f6555', webbing='847052',
+                    pouch='6b6252', knit='64544c', knit_rim='82715e',
+                    skin='5f4638', skin_light='92705a', skin_shadow='403330'),
+}
+palette.update(wardrobe.get(role, {}))
 
 
 def clamp(value, low=0, high=1):
@@ -113,22 +149,53 @@ series([
     (.97, 0, 0, .162, .114, .115),
 ], "webbing", "hips", 20, .84)
 rounded(0, .122, .95, .032, .015, .018, "metal", "hips", 10, 6)
-rounded(0, .115, 1.20, .153, .047, .183, "rig", "chest", 16, 10, .49)
-rounded(0, -.105, 1.22, .16, .044, .167, "rig", "chest", 16, 10, .51)
-rounded(0, -.142, 1.30, .086, .041, .103, "pouch", "chest", 12, 8, .48)
-for side in (-1, 1):
-    x = side * .10
-    rounded(x, .064, 1.382, .041, .064, .036, "webbing", "chest", 12, 8, .53, side * -.25)
-    rounded(side * .148, .113, 1.09, .025, .058, .101, "rig_trim", "chest", 10, 7, .51)
-    rounded(side * .159, .053, .945, .037, .049, .068, "pouch", "hips", 10, 7, .5)
-    for offset in (-.006, .006):
-        rounded(x + offset, .155, 1.309, .004, .004, .031, "jacket_seam", "chest", 6, 5)
-for x in (-.092, 0, .092):
-    rounded(x, .158, 1.145, .036, .035, .076, "pouch", "chest", 12, 8, .5)
-    rounded(x, .181, 1.178, .036, .015, .021, "webbing", "chest", 10, 7, .48)
-    rounded(x, .197, 1.171, .008, .006, .012, "rig_trim", "chest", 6, 6)
-rounded(.115, -.164, 1.325, .036, .031, .075, "boot", "chest", 12, 7, .5)
-rounded(.125, -.176, 1.418, .007, .007, .050, "knit", "chest", 8, 6)
+if not civilian:
+    rounded(0, .115, 1.20, .153, .047, .183, "rig", "chest", 16, 10, .49)
+    rounded(0, -.105, 1.22, .16, .044, .167, "rig", "chest", 16, 10, .51)
+    rounded(0, -.142, 1.30, .086, .041, .103, "pouch", "chest", 12, 8, .48)
+    for side in (-1, 1):
+        x = side * .10
+        rounded(x, .064, 1.382, .041, .064, .036, "webbing", "chest", 12, 8, .53, side * -.25)
+        rounded(side * .148, .113, 1.09, .025, .058, .101, "rig_trim", "chest", 10, 7, .51)
+        rounded(side * .159, .053, .945, .037, .049, .068, "pouch", "hips", 10, 7, .5)
+        for offset in (-.006, .006):
+            rounded(x + offset, .155, 1.309, .004, .004, .031, "jacket_seam", "chest", 6, 5)
+    for x in (-.092, 0, .092):
+        rounded(x, .158, 1.145, .036, .035, .076, "pouch", "chest", 12, 8, .5)
+        rounded(x, .181, 1.178, .036, .015, .021, "webbing", "chest", 10, 7, .48)
+        rounded(x, .197, 1.171, .008, .006, .012, "rig_trim", "chest", 6, 6)
+    rounded(.115, -.164, 1.325, .036, .031, .075, "boot", "chest", 12, 7, .5)
+    rounded(.125, -.176, 1.418, .007, .007, .050, "knit", "chest", 8, 6)
+
+if role == 'operative':
+    # Close-fitting storm hood folded below the nape and over the harness.
+    rounded(0, -.092, 1.405, .137, .092, .077, "jacket_seam", "chest", 18, 9, .73)
+    rounded(0, -.141, 1.407, .101, .050, .041, "jacket", "chest", 16, 8)
+    for side in (-1, 1):
+        rounded(side * .132, -.139, 1.263, .025, .037, .142, "webbing", "chest", tilt=-side * .22)
+        rounded(side * .129, -.172, 1.235, .022, .010, .022, "metal", "chest", 8, 6)
+    rounded(0, -.191, 1.284, .066, .008, .016, "red_patch", "chest", 14, 7, .5)
+    rounded(.186, -.015, .872, .054, .077, .114, "rig", "thigh_r", 12, 9, .52, -.14)
+    rounded(-.070, -.170, 1.140, .062, .037, .074, "pouch", "chest", 12, 8, .57)
+    rounded(-.108, .006, 1.631, .015, .022, .022, "rig", "head", 12, 8)
+elif role == 'response':
+    for side in (-1, 1):
+        rounded(side * .234, .001, 1.347, .091, .086, .067, "rig", "arm_" + ('l' if side < 0 else 'r'))
+    rounded(0, .125, 1.324, .149, .047, .058, "rig_trim", "chest", exp=.47)
+elif civilian:
+    for side in (-1, 1):
+        rounded(side * .092, .111, 1.239, .063, .016, .058, "jacket_seam", "chest", exp=.46)
+        rounded(side * .092, .128, 1.257, .064, .010, .013, "rig_trim", "chest", exp=.45)
+    rounded(0, .123, 1.183, .009, .010, .226, "jacket_seam", "chest", 8, 7, .55)
+    if role == 'vale':
+        for side in (-1, 1):
+            for i in range(3):
+                rounded(side * .196, .026, 1.421 - i * .008, .049, .055, .004, "cfa36b", "chest", 8, 5)
+    elif role == 'deckhand':
+        for z in (1.275, 1.311):
+            rounded(0, -.120, z, .157, .018, .008, "e1cb8a", "chest", 14, 6, .47)
+    else:
+        rounded(-.089, .133, 1.286, .007, .007, .029, "d4ae77", "chest", 8, 5)
 
 # Legs with independently weighted knees, trouser pockets and laced boots.
 for side, suffix in [(-1, 'l'), (1, 'r')]:
@@ -167,11 +234,13 @@ for side, suffix in [(-1, 'l'), (1, 'r')]:
     ], "jacket", sleeve_weight, 14, .9)
     rounded(side * .268, -.062, 1.188, .040, .015, .056, "jacket_seam", fore, 10, 8)
     rounded(side * .277, .026, 1.012, .051, .049, .026, "jacket_seam", fore, 12, 7, .68)
-    rounded(side * .271, .039, .953, .045, .035, .060, "glove", hand, 14, 8)
+    rounded(side * .271, .039, .953, .045, .035, .060, "skin_light" if civilian else "glove", hand, 14, 8)
     for i in range(4):
         rounded(side * .274 + (i - 1.5) * .017, .061, .928 + abs(i - 1.5)*.007,
-                .010, .014, .024, "rubber", hand, 8, 6)
-    rounded(side * .236, .059, .955, .017, .020, .029, "glove", hand, 8, 6, .83, -side*.24)
+                .010, .014, .024, "skin" if civilian else "rubber", hand, 8, 6)
+    rounded(side * .236, .059, .955, .017, .020, .029, "skin" if civilian else "glove", hand, 8, 6, .83, -side*.24)
+    if civilian:
+        continue
     rounded(side * .301, .011, 1.316, .012, .034, .037, "red_patch", arm, 8, 6, .49)
     rounded(side * .309, .011, 1.324, .006, .023, .004, "patch_thread", arm, 8, 6, .49)
 
@@ -221,7 +290,9 @@ def face_shade(x, _y, z, front, variance):
     return "skin_light", variance * (amber - shadow * max(0, front))
 
 
-rings(face_profile, "skin_light", "head", 64, shape_face, face_shade)
+face_width = {'operative': .94, 'deckhand': 1.07, 'vale': .98, 'engineer': 1.07}.get(role, 1)
+face_profile = [(z, x, y, rx * face_width, rf, rb) for z, x, y, rx, rf, rb in face_profile]
+rings(face_profile, "skin_light", "head", 48 if role != 'guard' else 64, shape_face, face_shade)
 for side in (-1, 1):
     x = side * .0415
     rounded(side * .100, -.008, 1.645, .016, .021, .032, "skin", "head", 14, 10, .85, side * -.1)
@@ -246,7 +317,28 @@ cap = [
 def knit_tint(x, y, z, front, variance):
     stripe = .93 + .115 * math.sin(math.atan2(y + .017, x) * 28)
     return ("knit_rim" if z < 1.755 else "knit", variance * stripe)
-rings(cap, "knit", "head", 36, tint_at=knit_tint, exp=.9)
+if role in ('operative', 'engineer', 'deckhand'):
+    def hairline(x, y, z, front, row):
+        if row < 3:
+            z += max(0, front) * (.043 if role == 'operative' else .027) + .010 * math.sin(x * 21) * front
+            z -= max(0, -front) * .077
+        return x, y, z - .019
+
+    def hair_tint(x, y, z, front, variance):
+        return ("hair", variance * (.97 + .15 * math.sin(x * 222 + y * 34)))
+    rings(cap, "hair", "head", 32, warp=hairline, tint_at=hair_tint)
+    if role == 'operative':
+        rounded(-.029, .018, 1.787, .067, .069, .033, "hair", "head", 16, 7, .88, -.45)
+elif role == 'vale':
+    rounded(0, -.013, 1.775, .112, .109, .039, "knit", "head", 22, 8, .49)
+    rounded(0, .077, 1.755, .102, .083, .013, "knit_rim", "head", 20, 7, .48)
+    rounded(0, .092, 1.78, .023, .007, .014, "cfa36b", "head", 12, 7)
+elif role == 'response':
+    for side in (-1, 1):
+        rounded(side * .105, .008, 1.657, .025, .036, .055, "knit_rim", "head", 12, 8, .52)
+    rounded(0, -.019, 1.771, .124, .115, .064, "knit", "head", 24, 10, .78)
+else:
+    rings(cap, "knit", "head", 36, tint_at=knit_tint, exp=.9)
 
 # Each joint points up in the bind pose so exported local axes match the runtime.
 bpy.ops.object.armature_add(location=(0, 0, 0))
@@ -279,7 +371,7 @@ bpy.ops.object.mode_set(mode='OBJECT')
 mesh = bpy.data.meshes.new("Guard | fitted uniform and portrait")
 mesh.from_pydata(vertices, [], faces)
 mesh.update()
-guard = bpy.data.objects.new("Blackwater Mercenary", mesh)
+guard = bpy.data.objects.new(names[role], mesh)
 bpy.context.collection.objects.link(guard)
 guard.parent = rig
 attribute = mesh.color_attributes.new(name="Tint", type='FLOAT_COLOR', domain='POINT')
@@ -317,8 +409,9 @@ for screen in bpy.data.screens:
 
 # Save the editable mesh and armature, then export the single-material model for WebGL.
 bpy.context.preferences.filepaths.save_version = 0
-bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / 'art/blackwater-guard.blend'), compress=True)
-bpy.ops.export_scene.gltf(filepath=str(ROOT / 'src/assets/blackwater-guard.glb'), export_format='GLB',
+if role == 'guard':
+    bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / 'art/blackwater-guard.blend'), compress=True)
+bpy.ops.export_scene.gltf(filepath=str(ROOT / 'src/assets' / f'blackwater-{role}.glb'), export_format='GLB',
                           export_yup=True, export_animations=False, export_vertex_color='MATERIAL')
 mesh.calc_loop_triangles()
-print(f'GUARD {len(vertices):,} vertices, {len(mesh.loop_triangles):,} triangles, {len(rig.data.bones)} bones')
+print(f'{role.upper()} {len(vertices):,} vertices, {len(mesh.loop_triangles):,} triangles, {len(rig.data.bones)} bones')

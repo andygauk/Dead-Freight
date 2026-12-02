@@ -1,9 +1,11 @@
 import * as T from 'three';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mesh } from './world';
 import { heights, type Deck, type WeaponId } from './data';
 import { glowTexture } from './surfaces';
+import type { CharacterRole } from './character-assets';
 
 const contactGeometry = new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 const contactMaterial = new T.MeshBasicMaterial({
@@ -16,8 +18,36 @@ function soft(...args: Parameters<typeof mesh>) {
   return object;
 }
 
-const guardJointNames = ['chest', 'head', 'arm_l', 'arm_r', 'fore_l', 'fore_r', 'thigh_l', 'thigh_r', 'shin_l', 'shin_r', 'foot_l', 'foot_r', 'hand_r'] as const;
-type GuardJoint = typeof guardJointNames[number];
+const jointNames = ['hips', 'chest', 'head', 'arm_l', 'arm_r', 'fore_l', 'fore_r', 'thigh_l', 'thigh_r', 'shin_l', 'shin_r', 'foot_l', 'foot_r', 'hand_r'] as const;
+type Joint = typeof jointNames[number];
+type Impact = { at: number; side: number; front: number; power: number; duration: number };
+
+const { clamp, damp, lerp, smoothstep } = T.MathUtils;
+
+function gaitFoot(phase: number, stride: number) {
+  // The stance sole travels at constant speed. Only the unloaded foot swings.
+  const contact = .62;
+  if (phase < contact) return { forward: stride * (.5 - phase / contact), lift: 0 };
+  const swing = (phase - contact) / (1 - contact);
+  return {
+    forward: stride * (smoothstep(swing, 0, 1) - .5),
+    lift: Math.sin(swing * Math.PI) * Math.min(.19, stride * .44),
+  };
+}
+
+function legPose(forward: number, down: number) {
+  // Distances between the exported thigh, shin and ankle joint centres.
+  const thigh = .354, shin = .36;
+  const distance = Math.min(Math.hypot(forward, down), thigh + shin - .002);
+  const femur = Math.acos(clamp((thigh ** 2 + distance ** 2 - shin ** 2) / (2 * thigh * distance), -1, 1));
+  const knee = Math.acos(clamp((distance ** 2 - thigh ** 2 - shin ** 2) / (2 * thigh * shin), -1, 1));
+  const hip = Math.atan2(forward, down) + femur;
+  return { hip, knee: -knee, ankle: knee - hip };
+}
+
+function gesture(progress: number, attack = .2, release = .72) {
+  return smoothstep(progress, 0, attack) * (1 - smoothstep(progress, release, 1));
+}
 
 export class Figure {
   root = new T.Group();
@@ -26,6 +56,7 @@ export class Figure {
   arms = [new T.Group(), new T.Group()];
   legs = [new T.Group(), new T.Group()];
   constructor(kind: 'spy' | 'guard' | 'crew' | 'captain') {
+    this.weight = kind === 'spy' ? 1.1 : kind === 'captain' ? .65 : .85;
     const spy = kind === 'spy', military = spy || kind === 'guard';
     const suit = spy ? '#26333b' : military ? '#4b5045' : kind === 'captain' ? '#c8d3ca' : '#ad7856';
     const vest = spy ? '#161e27' : '#323c35';
@@ -35,6 +66,7 @@ export class Figure {
     contact.position.y = .012;
     contact.scale.set(1.05, 1, .87);
     this.root.add(contact, this.body);
+    this.contact = contact;
     this.body.add(soft(.48, .62, .28, suit, 0, 1.18));
     this.body.add(soft(.44, .24, .27, pants, 0, .83));
     this.body.add(soft(.48, .085, .33, vest, 0, .92));
@@ -73,79 +105,157 @@ export class Figure {
     this.body.traverse(object => { if (object instanceof T.Mesh) object.castShadow = true; });
   }
   private held?: T.Group;
-  private guardJoints?: Record<GuardJoint, T.Object3D>;
-  useGuardAsset(asset: T.Object3D, melee: boolean) {
+  private joints?: Record<Joint, T.Object3D>;
+  private contact?: T.Mesh;
+  private phase = .15;
+  private speedBlend = 0;
+  private crouchBlend = 0;
+  private aimBlend = 0;
+  private impact?: Impact;
+  private defeat?: Impact;
+  private action?: { started: number; duration: number; kind: 'reload' | 'equip' | 'interact' };
+  private weight: number;
+  ambient: 'off' | 'check' | 'radio' | 'wait' | 'release' = 'off';
+  travelAngle = 0;
+  turnLean = 0;
+
+  useAsset(asset: T.Object3D, role: CharacterRole, melee = false) {
     const model = cloneSkeleton(asset);
-    const joints = Object.fromEntries(guardJointNames.map(name => [name, model.getObjectByName(name)]));
+    const joints = Object.fromEntries(jointNames.map(name => [name, model.getObjectByName(name)]));
     if (Object.values(joints).some(joint => !joint)) return;
-    this.guardJoints = joints as Record<GuardJoint, T.Object3D>;
+    this.joints = joints as Record<Joint, T.Object3D>;
+    const build = role === 'response' ? [1.11, 1.015, 1.10] : role === 'lookout' ? [.91, 1.018, .93] : role === 'deckhand' ? [.94, .96, .91] : role === 'engineer' ? [1.05, .98, 1.018] : [1, 1, 1];
+    model.scale.set(build[0], build[1], build[2]);
+    if (role === 'response') this.weight = 1.17;
+    if (role === 'lookout') this.weight = .68;
     model.traverse(object => {
       if (object instanceof T.SkinnedMesh) {
         object.castShadow = true;
-        // The rest-pose bounds can exclude the animated feet or an aimed arm.
-        object.boundingSphere = new T.Sphere(new T.Vector3(0, .9, 0), 1.24);
+        object.boundingSphere = new T.Sphere(new T.Vector3(0, .9, 0), 1.3);
       }
     });
     this.body.clear();
     this.body.add(model);
     if (melee) this.body.add(soft(.048, .34, .052, '#46585d', .185, .86, .061));
-    if (this.held) {
-      this.held.position.set(.006, -.025, -.041);
-      this.guardJoints.hand_r.add(this.held);
-    }
+    this.attachHeld();
   }
   turnHead(yaw: number) {
     this.head.rotation.y = yaw;
-    if (this.guardJoints) this.guardJoints.head.rotation.y = yaw - this.guardJoints.chest.rotation.y;
+    if (this.joints) this.joints.head.rotation.y = yaw - this.joints.chest.rotation.y;
   }
-  private baton = soft(.072, .072, .51, '#4d605f', .025, -.48, -.23);
+  private baton = soft(.05, .055, .46, '#4d605f', .025, -.48, -.23);
   displayBaton(using: boolean) {
-    if (!this.baton.parent) this.arms[1].add(this.baton);
+    if (this.joints) {
+      if (this.baton.parent !== this.joints.hand_r) this.joints.hand_r.add(this.baton);
+      this.baton.position.set(.012, -.026, -.226);
+      this.baton.rotation.x = .9;
+    } else if (!this.baton.parent) this.arms[1].add(this.baton);
     this.baton.visible = using;
     if (this.held) this.held.visible = !using;
   }
   equip(weapon: WeaponId) {
     this.held?.removeFromParent();
     this.held = weaponModel(weapon);
-    this.held.position.set(.025, -.49, -.1);
     this.held.scale.setScalar(.82);
-    this.held.rotation.x = -Math.PI / 2;
     this.held.traverse(object => { if (object instanceof T.Mesh) object.castShadow = true; });
-    this.arms[1].add(this.held);
+    this.attachHeld();
   }
-  animate(time: number, speed: number, crouch: boolean, aiming: boolean, kick = 0, punch = 0, dead = false) {
-    const stride = Math.sin(time * (speed > 4 ? 11 : 8)) * Math.min(1, speed * .19);
-    this.body.position.y = dead ? .22 : crouch ? -.31 : Math.sin(time * 8) * Math.min(speed * .012, .047);
-    this.body.rotation.z = dead ? 1.53 : 0;
-    this.body.rotation.x = dead ? 0 : crouch ? -.12 : speed > 4 ? -.17 : 0;
-    const rig = this.guardJoints;
-    if (rig) {
-      const phase = time * (speed > 4 ? 11 : 8);
-      const travel = Math.min(.72, speed * .25);
-      const step = Math.sin(phase) * travel;
-      const leftKnee = Math.max(0, Math.sin(phase - .65)) * travel * .83;
-      const rightKnee = Math.max(0, -Math.sin(phase - .65)) * travel * .83;
-      rig.chest.rotation.y = dead ? 0 : -step * .17;
-      rig.thigh_l.rotation.x = step + (crouch ? .4 : 0);
-      rig.thigh_r.rotation.x = -step + (crouch ? .4 : 0);
-      rig.shin_l.rotation.x = -leftKnee - (crouch ? .53 : 0);
-      rig.shin_r.rotation.x = -rightKnee - (crouch ? .53 : 0);
-      rig.foot_l.rotation.x = Math.max(-.25, -step + leftKnee);
-      rig.foot_r.rotation.x = Math.max(-.25, step + rightKnee);
-      rig.arm_l.rotation.set(aiming ? 1.08 : .14 - step * .46, aiming ? -.45 : 0, aiming ? .29 : 0);
-      rig.arm_r.rotation.set(aiming ? 1.27 - kick : .25 + step * .36 + punch, aiming ? .20 : 0, -punch * .7);
-      rig.fore_l.rotation.set(aiming ? .42 : .16, aiming ? -.26 : 0, 0);
-      rig.fore_r.rotation.x = aiming ? .24 + kick * .4 : .10;
-      // Counter the chest swing so the visible head matches the AI's gaze.
-      rig.head.rotation.y = this.head.rotation.y - rig.chest.rotation.y;
+  private attachHeld() {
+    if (!this.held) return;
+    this.held.rotation.x = -Math.PI / 2;
+    if (this.joints) {
+      this.held.position.set(.006, -.025, -.041);
+      this.joints.hand_r.add(this.held);
+    } else {
+      this.held.position.set(.025, -.49, -.10);
+      this.arms[1].add(this.held);
+    }
+  }
+  perform(kind: 'reload' | 'equip' | 'interact', now: number, duration: number) {
+    this.action = { kind, started: now, duration };
+  }
+  resetMotion() {
+    this.phase = .15;
+    this.aimBlend = this.crouchBlend = this.speedBlend = this.turnLean = this.travelAngle = 0;
+    this.impact = this.defeat = this.action = undefined;
+    this.ambient = 'off';
+  }
+  react(now: number, towardSource: T.Vector3, power: number, defeated = false) {
+    const yaw = this.root.rotation.y;
+    const side = towardSource.x * Math.cos(yaw) - towardSource.z * Math.sin(yaw);
+    const front = -towardSource.x * Math.sin(yaw) - towardSource.z * Math.cos(yaw);
+    const impact = { at: now, side, front, power, duration: defeated ? .75 : .3 };
+    this.impact = impact;
+    if (defeated) this.defeat = impact;
+  }
+  animate(time: number, speed: number, crouch: boolean, aiming: boolean, kick = 0, punch = 0, dead = false, dt = .016) {
+    const fall = dead ? (this.defeat ? smoothstep(time - this.defeat.at, .045, this.defeat.duration) : 1) : 0;
+    const fallSide = (this.defeat?.side ?? .5) >= 0 ? 1 : -1;
+    const fallFront = this.defeat?.front ?? 0;
+    const fallPitch = Math.abs(fallFront) > .62 ? Math.sign(fallFront) * 1.43 : 0;
+    const jolt = this.impact ? gesture((time - this.impact.at) / this.impact.duration, .13, .42) * this.impact.power : 0;
+    const side = this.impact?.side ?? 0, front = this.impact?.front ?? 0;
+    this.speedBlend = damp(this.speedBlend, speed, 15, dt);
+    this.crouchBlend = damp(this.crouchBlend, Number(crouch), 13, dt);
+    this.aimBlend = damp(this.aimBlend, Number(aiming), 17, dt);
+    const speedMix = this.speedBlend * (1 - fall);
+    const moving = clamp(speedMix / .85, 0, 1);
+    const crouched = this.crouchBlend;
+    const breath = Math.sin(time * 2.1 / this.weight) * (1 - moving) * (1 - fall);
+    const stride = Math.min(.86, (.25 + speedMix * .11) * (1 - crouched * .22)) * moving;
+    this.phase = (this.phase + speed * dt * .62 / Math.max(.25, stride)) % 1;
+    const left = gaitFoot(this.phase, stride), right = gaitFoot((this.phase + .5) % 1, stride);
+    const sway = Math.sin(this.phase * Math.PI * 2) * moving;
+    const pelvis = .062 + stride * .12 + crouched * .19;
+    this.body.position.set(-side * jolt * .045, lerp(.038 - pelvis + breath * .009, .17, fall), front * jolt * .05);
+    this.body.rotation.set(
+      -.045 - crouched * .21 - Math.max(0, speedMix - 3) * .039 + front * jolt * .31 + fallPitch * fall,
+      Math.sin(this.travelAngle) * moving * -.17 - side * jolt * .3,
+      sway * .036 + this.turnLean * .075 + side * jolt * .26 + (fallPitch ? .12 : 1.47) * fall * fallSide,
+    );
+    if (this.contact) this.contact.scale.set(1.05 + fall * .3, 1, .87 + fall * .5);
+
+    const action = this.action;
+    const handMove = action ? gesture((time - action.started) / action.duration) * (1 - fall) : 0;
+    const reload = action?.kind === 'reload' ? handMove : 0;
+    const interact = action?.kind === 'interact' ? handMove : 0;
+    const lower = action?.kind === 'equip' ? handMove : 0;
+    const aim = this.aimBlend * (1 - Math.max(reload, interact, lower, punch, fall));
+    const idle = (1 - moving) * (1 - aim) * (1 - fall);
+    const check = this.ambient === 'check' ? idle * (.65 + Math.sin(time * 2.5) * .16) : 0;
+    const radio = this.ambient === 'radio' ? idle : 0;
+    const wait = this.ambient === 'wait' ? .78 : 0;
+    const release = this.ambient === 'release' ? idle : 0;
+    const rig = this.joints;
+    if (!rig) {
+      this.legs[0].rotation.x = left.forward * 1.55 + crouched * .38;
+      this.legs[1].rotation.x = right.forward * 1.55 + crouched * .38;
+      this.arms[0].rotation.x = lerp(.12 - sway * .31, 1.05, aim) + reload * .85 + release * .78;
+      this.arms[1].rotation.set(lerp(.24 + sway * .31, 1.45 - kick, aim) + punch + interact, punch * 1.25, -punch - side * jolt * .5);
       return;
     }
-    this.legs[0].rotation.x = stride + (crouch ? .38 : 0);
-    this.legs[1].rotation.x = -stride + (crouch ? .38 : 0);
-    this.arms[0].rotation.x = aiming ? 1.05 : .13 - stride * .45;
-    this.arms[1].rotation.x = aiming ? 1.45 - kick : .30 + stride * .45 + punch * .98;
-    this.arms[1].rotation.z = -punch * 1.35;
-    this.arms[1].rotation.y = punch * 1.7;
+    const ahead = Math.cos(this.travelAngle), across = Math.sin(this.travelAngle);
+    for (const [suffix, foot, sideSign] of [['l', left, -1], ['r', right, 1]] as const) {
+      const leg = legPose(foot.forward * ahead + crouched * .06, .755 - pelvis - foot.lift);
+      rig[`thigh_${suffix}`].rotation.set(
+        (leg.hip - this.body.rotation.x) * (1 - fall) + fall * (sideSign === fallSide ? .55 : .16), 0,
+        foot.forward * across * 1.17 + sideSign * (.035 + fall * .17),
+      );
+      rig[`shin_${suffix}`].rotation.x = lerp(leg.knee, sideSign === fallSide ? -.69 : -.24, fall);
+      rig[`foot_${suffix}`].rotation.x = lerp(leg.ankle, .2, fall);
+    }
+    rig.hips.rotation.y = sway * .13 + Math.sin(this.travelAngle) * moving * .28;
+    rig.chest.rotation.set(breath * .026 + wait * .13 + front * jolt * .31, -rig.hips.rotation.y - sway * .15, side * jolt * .22 + breath * .015);
+    rig.arm_l.rotation.set(lerp(.18 - sway * .32, 1.11, aim) + reload * .82 + check * .55 + radio * .88 + wait * .46 + release * .67 + jolt * .45 + fall * .87,
+      -aim * .45 - reload * .61 - check * .5 - wait * .45, aim * .22 + radio * .7 + side * jolt * .22);
+    rig.arm_r.rotation.set(lerp(.30 + sway * .31, 1.27 - kick, aim) + punch * 1.30 + interact * 1.03 + wait * .51 + jolt * .24 + fall * .49,
+      aim * .20 + punch * .85 + wait * .32 - reload * .37, -punch * .57 - fall * .68 - side * jolt * .31);
+    rig.fore_l.rotation.set(.16 + aim * .26 + reload * .93 + check * .81 + radio * 1.40 + wait * .51,
+      -.26 * aim, 0);
+    rig.fore_r.rotation.x = .10 + aim * (.14 + kick * .4) + punch * .19 + reload * .53 + wait * .64;
+    // Keep the visible gaze aligned with perception as the upper body twists.
+    rig.head.rotation.set(wait * -.21 + check * -.22 - front * jolt * .46 + breath * .04,
+      this.head.rotation.y - rig.chest.rotation.y - rig.hips.rotation.y, -side * jolt * .27 + breath * .028);
   }
 }
 
@@ -169,6 +279,9 @@ export const guardDefinitions: GuardDefinition[] = [
 ];
 export class Guard {
   figure = new Figure('guard');
+  readonly role: CharacterRole;
+  staggerUntil = 0;
+  nearMissAt = -100;
   state: AIState = 'Idle';
   hp = 75;
   awareness = 0;
@@ -189,6 +302,8 @@ export class Guard {
   speed = 0;
   patrol: [number, number][];
   constructor(readonly spec: GuardDefinition, seed: number, index: number) {
+    this.role = spec.id === 'stern' ? 'guard' : spec.weapon === 'scope' || spec.id === 'wing' || spec.id === 'cargopost'
+      ? 'lookout' : spec.melee || spec.tier ? 'response' : 'guard';
     this.figure.root.position.set(spec.x, heights[spec.deck], spec.z);
     this.figure.equip(spec.weapon);
     if (spec.melee) this.figure.body.add(soft(.07, .36, .07, '#46585d', .26, .8, .11));
@@ -204,7 +319,11 @@ export class Guard {
   }
   get position() { return this.figure.root.position; }
 }
+const weaponsById = new Map<WeaponId, T.Group>();
+const weaponFinish = new T.MeshStandardMaterial({ vertexColors: true, roughness: .72, metalness: .24 });
 export function weaponModel(id: WeaponId) {
+  const cached = weaponsById.get(id);
+  if (cached) return cached.clone();
   const gun = new T.Group();
   const long = id === 'rifle' || id === 'scope', large = long || id === 'smg';
   gun.add(mesh(large ? .11 : .084, .124, large ? .43 : .215, '#252f3a', 0, .013, -.12));
@@ -225,7 +344,23 @@ export function weaponModel(id: WeaponId) {
     gun.add(mesh(.075, .075, .012, '#567e89', 0, .182, .045, .25));
   }
   gun.add(mesh(.11, .12, .153, '#1c2630', .038, -.094, .015));
-  return gun;
+  const parts = [];
+  for (const part of [...gun.children] as T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>[]) {
+    if (part.material.emissiveIntensity > 0 && part.material.emissive.getHex() !== 0) continue;
+    part.updateMatrix();
+    const geometry = part.geometry.clone().applyMatrix4(part.matrix);
+    const tint = part.material.color, count = geometry.attributes.position.count;
+    const color = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) tint.toArray(color, i * 3);
+    geometry.setAttribute('color', new T.BufferAttribute(color, 3));
+    parts.push(geometry);
+    part.removeFromParent();
+  }
+  const combined = mergeGeometries(parts);
+  parts.forEach(part => part.dispose());
+  if (combined) gun.add(new T.Mesh(combined, weaponFinish));
+  weaponsById.set(id, gun);
+  return gun.clone();
 }
 export function helicopter() {
   const root = new T.Group(), rotor = new T.Group();

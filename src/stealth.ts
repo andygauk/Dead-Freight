@@ -43,13 +43,14 @@ function walk(game: Game, guard: Guard, to: { x: number; z: number }, speed: num
   const dx = next.x - at.x, dz = next.z - at.z, norm = Math.hypot(dx, dz);
   if (norm < .03) return false;
   const step = Math.min(norm, dt * speed);
+  const beforeX = at.x, beforeZ = at.z;
   const x = at.x + dx / norm * step, z = at.z + dz / norm * step;
   if (game.world.clear(x, at.z, deck, .27)) at.x = x;
   if (game.world.clear(at.x, z, deck, .27)) at.z = z;
   face(guard, next, dt);
-  guard.speed = speed;
-  if (game.activeClock > guard.lastFoot + .48 && distance(at, game.save) < 18 && deck === game.save.deck) {
-    game.audio.foot(at, speed > 3);
+  guard.speed = Math.hypot(at.x - beforeX, at.z - beforeZ) / Math.max(dt, .001);
+  if (guard.speed > .25 && game.activeClock > guard.lastFoot + .48 && distance(at, game.save) < 18 && deck === game.save.deck) {
+    game.audio.foot(at, speed > 3, deck);
     guard.lastFoot = game.activeClock;
   }
   return false;
@@ -80,7 +81,11 @@ function cover(game: Game, guard: Guard) {
 export function updateGuards(game: Game, dt: number) {
   const player = game.save, tier = game.tier, now = game.activeClock, playing = game.mode === 'play' || game.mode === 'puzzle';
   for (const guard of game.guardList) {
-    if (guard.dead || !playing || (game.mode !== 'play' && game.mode !== 'puzzle')) continue;
+    if (!playing || (game.mode !== 'play' && game.mode !== 'puzzle')) continue;
+    if (guard.dead) {
+      guard.figure.animate(now, 0, false, false, 0, 0, true, dt);
+      continue;
+    }
     const at = guard.position, deck = guard.spec.deck, range = distance(at, player);
     const eye = at.clone().add(eyeHeight);
     if (!guard.active) {
@@ -90,6 +95,11 @@ export function updateGuards(game: Game, dt: number) {
       if (deck === player.deck && range < 26 && toward.dot(game.forward) > toward.length() * .51 && game.world.obstruction(game.eye, eye) > .97) continue;
       guard.active = guard.figure.root.visible = true;
       guard.state = 'Returning';
+    }
+    if (now < guard.staggerUntil) {
+      guard.speed = 0;
+      guard.figure.animate(now, 0, false, false, 0, 0, false, dt);
+      continue;
     }
     const sameDeck = deck === player.deck && Math.abs(game.eye.y - eye.y) < 3.1;
     const dx = player.x - at.x, dz = player.z - at.z;
@@ -205,7 +215,7 @@ export function updateGuards(game: Game, dt: number) {
           if (usesMelee) {
             game.emitNoise(at, deck, 3.9, guard.spec.id);
             game.audio.texture(.13, 600, .30, at);
-            game.damage(guard.spec.id === 'engineguard' ? 15 : 9);
+            game.damage(guard.spec.id === 'engineguard' ? 15 : 9, at);
           } else {
             const hitChance = Math.max(.3, .96 - range * .025) * (game.crouch ? .71 : 1) * (game.speed > 4.2 ? .60 : 1);
             const hit = Math.random() < hitChance;
@@ -214,7 +224,7 @@ export function updateGuards(game: Game, dt: number) {
             game.trace(eye, end, '#f4a771', .13);
             game.audio.gun(eye, false);
             game.emitNoise(at, deck, 21, guard.spec.id);
-            if (hit) game.damage(9 + tier * 2 + (guard.spec.weapon === 'rifle' || guard.spec.weapon === 'scope' ? 4 : 0));
+            if (hit) game.damage(9 + tier * 2 + (guard.spec.weapon === 'rifle' || guard.spec.weapon === 'scope' ? 4 : 0), at);
             if (tier >= 1) guard.target = cover(game, guard);
           }
         } else if (guard.target && range > 4 && walk(game, guard, guard.target, pace, dt)) guard.target = undefined;
@@ -222,6 +232,11 @@ export function updateGuards(game: Game, dt: number) {
       }
     }
     guard.figure.turnHead(guard.headYaw);
-    guard.figure.animate(now, guard.speed, false, guard.state === 'Engaging' || guard.state === 'Alerted', Math.max(0, 1 - (now - guard.lastShot) * 7) * .22);
+    guard.figure.ambient = guard.state === 'Alerted' ? 'radio'
+      : guard.state === 'Idle' && guard.spec.id !== 'stern' && guard.time > .44 ? (guard.role === 'lookout' ? 'radio' : 'check') : 'off';
+    const melee = guard.state === 'Engaging' && guard.spec.melee && range < 1.8;
+    const attack = Math.max(0, 1 - Math.max(0, now - guard.lastShot) * 6);
+    guard.figure.displayBaton(Boolean(melee));
+    guard.figure.animate(now, guard.speed, false, !melee && guard.state === 'Engaging', attack * .22, melee ? attack : 0, false, dt);
   }
 }

@@ -7,7 +7,7 @@ import { build } from 'vite';
 
 const dist = await mkdtemp(join(tmpdir(), 'dead-freight-test-'));
 const baseUrl = new URL('https://dead-freight.test/Dead-Freight/');
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.woff2': 'font/woff2', '.woff': 'font/woff' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.glb': 'model/gltf-binary', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 let browser;
 try {
   await build({
@@ -61,6 +61,8 @@ try {
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByLabel('Graphics quality').selectOption('Low');
+  await page.getByLabel('Camera motion').fill('0');
+  assert.equal(await page.locator('#motionOut').textContent(), '0%');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.evaluate(() => {
     const canvas = testGame.renderer.domElement;
@@ -79,6 +81,14 @@ try {
   await page.waitForFunction(() => {
     const guard = testGame.guardList[0];
     return guard?.figure.root.getObjectByName('Blackwater_Mercenary')?.isSkinnedMesh;
+  });
+  await page.waitForFunction(() => {
+    const g = window.testGame;
+    const skinned = (figure, name) => figure.root.getObjectByName(name)?.isSkinnedMesh;
+    return skinned(g.spy, 'Blackwater_Operative')
+      && skinned(g.guardList.find(guard => guard.role === 'response').figure, 'Blackwater_Response')
+      && skinned(g.guardList.find(guard => guard.role === 'lookout').figure, 'Blackwater_Lookout')
+      && ['Blackwater_Engineer', 'Blackwater_Deckhand', 'Captain_Vale'].every((name, i) => skinned(g.hostages[i].figure, name));
   });
   const initialAim = await page.evaluate(() => ({
     yaw: testGame.save.yaw, pitch: testGame.pitch, x: testGame.save.x, z: testGame.save.z,
@@ -117,6 +127,12 @@ try {
     const count = lightCount();
     world.update(2.7, .016, 4, 'Balanced', camera.position.clone().set(8, 1.7, -41));
     check(lightCount() === count && count === 5, 'Crossing compartments and alarm changes keep the same shader light counts');
+    world.update(2.8, .016, 4, 'Low', camera.position);
+    check(!world.weather.rain.visible, 'Low graphics omit precipitation');
+    world.update(2.9, .016, 4, 'Balanced', camera.position.clone().set(0, -2, 23));
+    check(!world.weather.rain.visible, 'Crew deck shelters the camera from precipitation');
+    world.update(3, .016, 4, 'Balanced', camera.position.clone().set(0, 2, 34));
+    check(world.weather.rain.visible, 'Exposed weather deck renders precipitation');
     document.exitPointerLock();
   });
   await page.getByText('Mouse capture ended. Resume to recapture it.').waitFor();
@@ -144,6 +160,18 @@ try {
       testGame.renderer.render(testGame.world.scene, testGame.camera);
     });
     await page.screenshot({ path: '/tmp/dead-freight-game.png' });
+    await page.evaluate(() => {
+      const g = testGame;
+      g.camera.position.set(1.52, 1.52, 32.06);
+      g.camera.lookAt(0, 1.19, 34);
+      g.renderer.render(g.world.scene, g.camera);
+      document.getElementById('hud').hidden = true;
+    });
+    await page.screenshot({ path: '/tmp/dead-freight-operative.png' });
+    await page.evaluate(() => {
+      document.getElementById('hud').hidden = false;
+      testGame.updateCamera(0, true);
+    });
     const orientation = await page.evaluate(() => {
       const g = testGame;
       const guard = g.guardList[0];
@@ -199,6 +227,12 @@ try {
     g.updateCamera(.1, true);
     g.fire();
     check(guard.dead && g.save.stats.hits === 1 && g.save.mags.hush === 7, 'Suppressed pistol headshot');
+    const fallAngle = () => Math.max(Math.abs(guard.figure.body.rotation.x), Math.abs(guard.figure.body.rotation.z));
+    const start = fallAngle();
+    guard.figure.animate(g.activeClock + .42, 0, false, false, 0, 0, true, .08);
+    const middle = fallAngle();
+    guard.figure.animate(g.activeClock + .76, 0, false, false, 0, 0, true, .08);
+    check(middle > start + .2 && fallAngle() > middle + .35, 'Defeat blends from standing to a settled pose');
     go(guard.position.x, guard.position.z + 1.23, 'stern patrol');
     interact('radio', guard.position.x, guard.position.z);
     check(g.save.mission === 1 && g.checkpoint.flags.includes('radio'), 'Radio checkpoint');
@@ -224,6 +258,7 @@ try {
     go(.3, 9.86, 'detained engineer');
     interact('crew', .3, 8.5);
     check(g.save.mission === 2 && g.save.stats.rescues === 1 && g.checkpoint.health === g.save.health, 'Crew checkpoint');
+    check(g.hostages[0].releaseAt === g.activeClock && g.hostages[0].figure.root.visible, 'Released engineer reacts in the scene');
     go(.3, 19.41, 'crew return');
     go(-10.65, 19.41, 'port return');
     go(-10.65, 32.84, 'stern return');
@@ -284,6 +319,9 @@ try {
   });
   await page.getByRole('heading', { name: 'Operation Complete' }).waitFor();
   assert(result.mission === 5 && result.stats.rescues === 2 && result.danger > 20);
+  assert.equal(await page.locator('.debrief canvas').count(), 3);
+  assert(await page.locator('#debrief-0').evaluate(canvas => canvas.getContext('2d').getImageData(0, 0, 1, 1).data[3] > 0));
+  if (process.env.DEAD_FREIGHT_SHOTS) await page.screenshot({ path: '/tmp/dead-freight-debrief.png' });
   await page.reload();
   await page.getByRole('button', { name: 'Continue Operation' }).click();
   await page.getByRole('heading', { name: 'Operation Complete' }).waitFor();
@@ -304,7 +342,8 @@ try {
     check(away === 0 && patrol.awareness > 0, 'Patrol vision follows the visible head turn rather than only the torso');
     const head = patrol.figure.root.getObjectByName('head');
     const chest = patrol.figure.root.getObjectByName('chest');
-    check(head?.isBone && Math.abs(head.rotation.y + chest.rotation.y - patrol.headYaw) < .0001, 'The animated Blender head matches the gaze offset');
+    const hips = patrol.figure.root.getObjectByName('hips');
+    check(head?.isBone && Math.abs(head.rotation.y + chest.rotation.y + hips.rotation.y - patrol.headYaw) < .0001, 'The animated Blender head matches the gaze offset');
     patrol.awareness = 0;
     patrol.yaw = 0;
     g.emitNoise(g.spy.root.position, 0, 22, 'another-guard');
@@ -333,6 +372,23 @@ try {
   assert.equal(await page.evaluate(() => testGame.perspective), 3);
   await page.keyboard.press('Space');
   assert.equal(await page.evaluate(() => testGame.perspective), 0);
+  await page.evaluate(() => {
+    const g = window.testGame;
+    const patrol = g.guardList[0], at = patrol.position;
+    const hp = patrol.hp;
+    const original = [at.x, at.z];
+    g.hurtGuard(patrol, 12);
+    if (patrol.dead || patrol.hp !== hp - 12 || patrol.staggerUntil <= g.activeClock) throw new Error('Surviving hit starts a stagger');
+    g.simulate(.065);
+    if (at.x !== original[0] || at.z !== original[1] || Math.abs(patrol.figure.body.position.x) + Math.abs(patrol.figure.body.position.z) < .013)
+      throw new Error('Stagger briefly interrupts translation and produces a visible recoil');
+    const source = g.spy.root.position.clone().add(g.forward);
+    const initialHealth = g.save.health;
+    g.damage(2, source);
+    g.simulate(.055);
+    if (g.damageFlash <= 0 || g.save.health >= initialHealth || Math.abs(g.spy.body.position.z) < .015)
+      throw new Error('Player takes damage and visibly recoils');
+  });
   await page.evaluate(() => testGame.damage(1000));
   await page.getByRole('heading', { name: 'Operation Failed' }).waitFor();
   await page.getByRole('button', { name: 'Restart Checkpoint' }).click();
@@ -355,6 +411,20 @@ try {
   await page.evaluate(() => testGame.simulate(.10));
   await page.keyboard.up('ArrowLeft');
   assert(await page.evaluate(() => document.pointerLockElement === null && testGame.playing && testGame.save.yaw > .12));
+  await page.evaluate(() => {
+    const g = window.testGame;
+    const guard = g.guardList[0];
+    const x = guard.position.x + .82, z = guard.position.z;
+    g.save.yaw = Math.atan2(g.save.x - x, g.save.z - z);
+    g.pitch = -.042;
+    g.perspective = 1;
+    g.updateCamera(.016, true);
+    const random = Math.random;
+    Math.random = () => .5;
+    try { g.fire(); } finally { Math.random = random; }
+    if (guard.dead || guard.hp !== 75 || guard.nearMissAt !== g.activeClock || g.save.stats.hits !== 0)
+      throw new Error('A clear near miss triggers a flinch without counting as damage');
+  });
   assert.deepEqual(errors, []);
   console.log('Passed browser playthrough, checkpoint restart, guard escalation, weapon sights, scope, timer and extraction.', result);
 } finally {

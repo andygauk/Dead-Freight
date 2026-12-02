@@ -1116,3 +1116,66 @@ kbd {
 #chapter:not([hidden]) + #toast {
   top: 28%;
 }
+
+#game::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 48%, transparent 45%, #05101d52 110%);
+}
+.cinematic-title {
+  left: clamp(20px, 5.4vw, 108px);
+  bottom: clamp(36px, 11vh, 124px);
+  translate: none;
+  text-align: left;
+  padding-left: .5em;
+  border-left: 3px solid #6ab5b6;
+}
+.cinematic-title small {
+  display: block;
+  margin-top: .8rem;
+  color: #b9d6d9;
+  font: 500 .7rem var(--mono);
+  letter-spacing: .06em;
+}
+.debrief {
+  margin: 1.25rem 0;
+}
+.debrief h3 {
+  color: var(--cyan);
+  font: 500 .72rem var(--mono);
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
+.debrief > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .6rem;
+}
+.debrief figure {
+  margin: 0;
+}
+.debrief canvas {
+  display: block;
+  width: 100%;
+  max-height: 136px;
+  object-fit: contain;
+  background: #0b1a24;
+  border: 1px solid var(--line);
+}
+.debrief figcaption {
+  margin-top: .35rem;
+  font: 500 .65rem var(--mono);
+  color: var(--dim);
+}
+
+.main-menu .menu-veil {
+  background:
+    linear-gradient(90deg, #07121ef5, #081622b8 28%, #0b192134 64%, transparent),
+    linear-gradient(0deg, #06121cec, transparent 26%, transparent 84%, #07131ab5);
+}
+.plate {
+  border-top-color: #9abcc48c;
+  background-image: linear-gradient(125deg, #122b3560, transparent 80%);
+}

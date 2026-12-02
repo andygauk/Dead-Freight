@@ -1,11 +1,17 @@
 import type { Vector3 } from 'three';
+import type { Deck } from './data';
 
 export class Sound {
   private context?: AudioContext;
   private output?: GainNode;
   private noise?: AudioBuffer;
   private ambience?: GainNode;
+  private airFilter?: BiquadFilterNode;
+  private motors?: GainNode;
+  private tension?: GainNode;
   private alarmAt = 0;
+  private beatAt = 0;
+  private creakAt = 0;
   audioEnabled = true;
 
   start(volume: number) {
@@ -20,7 +26,7 @@ export class Sound {
       const wind = context.createBufferSource();
       wind.buffer = buffer;
       wind.loop = true;
-      const filter = context.createBiquadFilter();
+      const filter = this.airFilter = context.createBiquadFilter();
       filter.type = 'lowpass';
       filter.frequency.value = 540;
       this.ambience = context.createGain();
@@ -29,10 +35,21 @@ export class Sound {
       wind.start();
       const motor = context.createOscillator();
       motor.frequency.value = 43;
-      const motorGain = context.createGain();
+      const motorGain = this.motors = context.createGain();
       motorGain.gain.value = .027;
       motor.connect(motorGain).connect(output);
       motor.start();
+      const tension = this.tension = context.createGain();
+      tension.gain.value = 0;
+      tension.connect(output);
+      for (const [frequency, amplitude] of [[54.8, .62], [82.3, .22], [109.9, .16]]) {
+        const voice = context.createOscillator();
+        voice.frequency.value = frequency;
+        const level = context.createGain();
+        level.gain.value = amplitude;
+        voice.connect(level).connect(tension);
+        voice.start();
+      }
     }
     this.volume(volume);
     void this.context.resume();
@@ -44,7 +61,7 @@ export class Sound {
     this.audioEnabled = value;
     this.volume(volume);
   }
-  listener(eye: Vector3, direction: Vector3, indoors: boolean, danger: number) {
+  listener(eye: Vector3, direction: Vector3, deck: Deck, danger: number, onDeck: boolean, remaining?: number) {
     const c = this.context;
     if (!c) return;
     const at = c.currentTime, l = c.listener;
@@ -54,7 +71,23 @@ export class Sound {
     l.forwardX.setValueAtTime(direction.x, at);
     l.forwardY.setValueAtTime(direction.y, at);
     l.forwardZ.setValueAtTime(direction.z, at);
-    this.ambience?.gain.setTargetAtTime(indoors ? .075 : .25, at, .25);
+    const engine = deck === 1 && eye.z < 10;
+    const bridge = deck === 2 && eye.z > 6.2 && eye.z < 14.5 && Math.abs(eye.x) < 7.5;
+    const inside = onDeck && (deck === 1 || bridge);
+    this.ambience?.gain.setTargetAtTime(inside ? .055 : .23, at, .4);
+    this.airFilter?.frequency.setTargetAtTime(inside ? (engine ? 225 : 365) : 720, at, .46);
+    this.motors?.gain.setTargetAtTime(engine ? .097 : bridge ? .012 : deck === 1 ? .048 : .026, at, .56);
+    const pressure = Math.min(1, (danger / 100) ** 1.4 + (remaining !== undefined ? .21 : 0));
+    this.tension?.gain.setTargetAtTime(.079 * pressure, at, .58);
+    if (pressure > .21 && at > this.beatAt) {
+      this.beatAt = at + 2.15 - pressure;
+      this.tone(61, 44, .28, .055 * pressure);
+      this.tone(82.3, 82.3, .29, .022 * pressure, .19);
+    }
+    if (at > this.creakAt) {
+      this.creakAt = at + 6 + Math.random() * 5;
+      this.texture(engine ? .82 : .48, engine ? 315 : 540, inside ? .047 : .112);
+    }
     if (danger >= 60 && at > this.alarmAt) {
       this.alarmAt = at + 4.4;
       this.tone(405, 315, .53, .037);
@@ -100,7 +133,33 @@ export class Sound {
     tone.start(at);
     tone.stop(at + length);
   }
-  foot(p: Vector3, fast = false) { this.texture(.13, 780, fast ? .29 : .15, p); this.texture(.045, 2140, .075, p, true); }
-  gun(p: Vector3, quiet: boolean) { this.texture(quiet ? .13 : .29, quiet ? 1300 : 2600, quiet ? .37 : .86, p); }
-  radio() { this.texture(.35, 1750, .36, undefined, true); this.tone(470, 360, .16, .06); }
+  foot(p: Vector3, fast = false, deck: Deck = 0) {
+    const floor = deck === 0 ? 1100 : deck === 2 ? 430 : p.z < 11 ? 825 : 680;
+    this.texture(.125, floor, fast ? .28 : .15, p);
+    this.texture(.040, deck === 0 ? 2600 : 1800, deck === 0 ? .078 : .041, p, true);
+  }
+  gun(p: Vector3, quiet: boolean) {
+    this.texture(quiet ? .10 : .23, quiet ? 1220 : 2850, quiet ? .35 : .74, p);
+    this.texture(quiet ? .035 : .102, quiet ? 2100 : 460, quiet ? .12 : .40, p, quiet);
+  }
+  impact(p: Vector3, heavy: boolean) {
+    this.texture(heavy ? .31 : .13, heavy ? 405 : 820, heavy ? .42 : .28, p);
+    if (heavy) this.texture(.10, 1320, .21, p, true);
+  }
+  injury() {
+    this.texture(.22, 475, .18);
+    this.tone(103, 65, .16, .09);
+  }
+  door(p: Vector3) {
+    this.texture(.55, 680, .31, p);
+    this.texture(.081, 2120, .21, p, true);
+  }
+  release(p: Vector3) {
+    this.texture(.16, 1720, .13, p, true);
+    this.tone(247, 331, .30, .055);
+  }
+  radio() {
+    this.texture(.35, 1750, .36, undefined, true);
+    this.tone(470, 360, .16, .06);
+  }
 }

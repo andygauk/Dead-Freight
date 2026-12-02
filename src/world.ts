@@ -2,6 +2,7 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { heights, type Deck } from './data';
 import { containerPaint, glowTexture, nightSky } from './surfaces';
+import { Weather } from './weather';
 
 export type Solid = { x: number; z: number; w: number; l: number; deck: Deck; y: number; h: number; active: boolean };
 export type Door = { group: T.Group; solid: Solid; open: boolean; base: number };
@@ -66,9 +67,17 @@ export class World {
   doors = new Map<string, Door>();
   private batches = new Map<T.Material, T.BufferGeometry[]>();
   private decking = deckFinish();
+  private bulkhead = new T.MeshStandardMaterial({
+    color: '#617077', map: containerPaint(), roughness: .59, metalness: .31,
+  });
   private sea: T.ShaderMaterial;
   private sweep: { light: T.SpotLight; beam: T.Mesh; phase: number }[] = [];
-  private spray: T.Points;
+  private weather = new Weather(this.scene);
+  private fans: T.Group[] = [];
+  private antenna = new T.Group();
+  private beacon = new T.Group();
+  private alarmWash = 0;
+  private trimLight = new T.DirectionalLight('#a3c2d1', .47);
   private fixtures: Fixture[] = [];
   private lamps = Array.from({ length: 5 }, () => new T.PointLight('#ffffff', 0, 12, 2));
   private glow = glowTexture();
@@ -80,10 +89,12 @@ export class World {
   constructor() {
     this.scene.background = nightSky();
     this.scene.backgroundIntensity = .88;
-    this.scene.fog = new T.FogExp2('#172735', .015);
+    this.scene.fog = new T.FogExp2('#1b313e', .018);
     this.scene.add(new T.HemisphereLight('#acd6ed', '#506071', 1.87));
     this.sunlight = new T.DirectionalLight('#b8dbff', 1.72);
-    this.sunlight.position.set(-19, 37, -30);
+    this.sunlight.position.set(-22, 36, -25);
+    this.trimLight.position.set(14, 7, 43);
+    this.scene.add(this.trimLight, this.trimLight.target);
     this.sunlight.target.position.set(0, 0, -12);
     const shadow = this.sunlight.shadow.camera;
     shadow.left = shadow.bottom = -33;
@@ -94,7 +105,7 @@ export class World {
     this.sunlight.shadow.mapSize.set(1024, 1024);
     this.scene.add(this.sunlight, this.sunlight.target, ...this.lamps);
     this.sea = new T.ShaderMaterial({
-      uniforms: { time: { value: 0 } },
+      uniforms: { time: { value: 0 }, storm: { value: 0 } },
       vertexShader: `uniform float time;
       varying vec3 vPos;
       void main() {
@@ -104,6 +115,7 @@ export class World {
         gl_Position=projectionMatrix*viewMatrix*vec4(vPos,1.);
       }`,
       fragmentShader: `uniform float time;
+      uniform float storm;
       varying vec3 vPos;
       void main() {
         vec2 p=vPos.xz;
@@ -116,9 +128,15 @@ export class World {
         float glint=pow(max(0.,dot(reflect(-moon,normal),viewDirection)),27.);
         float fresnel=pow(1.-max(0.,dot(normal,viewDirection)),4.);
         float foam=smoothstep(1.1,1.7,sin(swellA)*.66+sin(swellB)*.83+sin(ripple)*.29);
-        float wake=(1.-smoothstep(13.9,22.,abs(p.x)))*smoothstep(-62.,-47.,p.y);
+        float abaft=max(0.,p.y-34.);
+        float trail=abs(abs(p.x)-(10.9+abaft*.16));
+        float spreading=(1.-smoothstep(.8,5.8+abaft*.06,trail))*exp(-abaft*.014)*smoothstep(1.,8.,abaft);
+        float wake=max(spreading,(1.-smoothstep(13.,19.,abs(p.x)))*smoothstep(-60.,-48.,p.y)*.36);
+        float foamLine=smoothstep(.22,.82,sin(p.y*1.4+sin(p.x*.84)*1.2-time*3.0));
+        float drift=foamLine*spreading*.32;
         vec3 col=mix(vec3(.024,.077,.099),vec3(.071,.158,.195),fresnel*.67+.12);
-        col+=vec3(.20,.29,.34)*glint*.7+vec3(.23,.36,.38)*foam*(.08+wake*.72);
+        col+=vec3(.20,.29,.34)*glint*.7+vec3(.19,.34,.36)*(foam*(.09+wake*.70+storm*.17)+drift);
+        col+=vec3(.024,.031,.032)*storm;
         float haze=1.-exp(-length(cameraPosition-vPos)*.008);
         gl_FragColor=vec4(mix(col,vec3(.088,.143,.194),haze),1.);
       }`,
@@ -142,24 +160,24 @@ export class World {
     }
     const skyGeometry = new T.BufferGeometry();
     skyGeometry.setAttribute('position', new T.BufferAttribute(stars, 3));
-    this.scene.add(new T.Points(skyGeometry, new T.PointsMaterial({ color: '#8aafce', size: .43, fog: false, transparent: true, opacity: .65, sizeAttenuation: true })));
-    const droplets = new Float32Array(230 * 3);
-    for (let i = 0; i < 230; i++) droplets.set([(random(i + 700) - .5) * 34, random(i + 930) * 8, -64 + random(i + 1200) * 105], i * 3);
-    const sprayGeo = new T.BufferGeometry();
-    sprayGeo.setAttribute('position', new T.BufferAttribute(droplets, 3));
-    this.spray = new T.Points(sprayGeo, new T.PointsMaterial({ color: '#b8d4df', opacity: .22, transparent: true, size: .055, depthWrite: false }));
-    this.scene.add(this.spray);
-
+    this.scene.add(new T.Points(skyGeometry, new T.PointsMaterial({ color: '#8aafce', size: .43, fog: false, transparent: true, opacity: .38, sizeAttenuation: true })));
     this.hull();
     this.superstructure();
     this.crewDeck();
     this.bridge();
     this.cargo();
+    this.shipDetail();
     this.stair(0);
     this.stair(1);
     this.searchlight(-8, 6.8, 6, .4);
     this.searchlight(10, 13.5, -27, 2.6);
-    for (const [mat, geometries] of this.batches) {
+    this.finishScenery();
+  }
+  private finishScenery() {
+    const paint = new T.MeshStandardMaterial({ vertexColors: true, roughness: .75, metalness: .25, emissiveIntensity: 0 });
+    const sections = new Map<number, T.BufferGeometry[]>();
+    const center = new T.Vector3();
+    const merge = (mat: T.Material, geometries: T.BufferGeometry[]) => {
       const combined = mergeGeometries(geometries);
       if (combined) {
         const model = new T.Mesh(combined, mat);
@@ -167,8 +185,29 @@ export class World {
         model.castShadow = (mat as T.MeshStandardMaterial).emissiveIntensity === 0;
         this.scene.add(model);
       }
-      geometries.forEach(geometry => geometry.dispose());
+      for (const geometry of geometries) geometry.dispose();
+    };
+    // Plain steel shares one finish. Split by ship section for frustum culling.
+    for (const [mat, geometries] of this.batches) {
+      const finish = mat as T.MeshStandardMaterial;
+      if (finish.map || finish.emissiveIntensity !== 0) {
+        merge(mat, geometries);
+        continue;
+      }
+      for (const geometry of geometries) {
+        geometry.computeBoundingBox();
+        geometry.boundingBox!.getCenter(center);
+        const section = Math.floor(center.z / 16) * 3 + (center.y < -1.3 ? 0 : center.y > 4.9 ? 2 : 1);
+        const count = geometry.attributes.position.count;
+        const colors = new Float32Array(count * 3);
+        for (let i = 0; i < count; i++) finish.color.toArray(colors, i * 3);
+        geometry.setAttribute('color', new T.BufferAttribute(colors, 3));
+        const batch = sections.get(section) ?? [];
+        batch.push(geometry);
+        sections.set(section, batch);
+      }
     }
+    for (const geometries of sections.values()) merge(paint, geometries);
     this.batches.clear();
   }
   box(x: number, y: number, z: number, w: number, h: number, l: number, tint: string, glow = 0, rotation = 0, surface?: T.Material) {
@@ -259,7 +298,12 @@ export class World {
   superstructure() {
     this.barrier(0, 13.55, 16, 18.1, 0, 4.88, '#51636c');
     this.box(0, 4.94, 13.55, 16.45, .22, 18.45, '#304650');
-    this.box(0, 3.64, 22.66, 16.28, .21, .31, '#9b9d8d');
+    this.box(0, 3.64, 22.66, 16.28, .21, .31, '#8b8d76');
+    for (let x = -6; x <= 6; x += 4) {
+      this.box(x, 1.86, 22.616, 3.98, 3.48, .035, '#596b70', 0, 0, this.bulkhead);
+      this.box(x, .19, 22.661, 3.98, .21, .075, '#34474d');
+    }
+    for (const z of [22.86, 23.01]) this.cylinder(0, 4.45, z, .036, 15.5, '#6f7873', true);
     for (let x = -7; x <= 7; x += 2) {
       this.box(x, 1.64, 22.67, .11, 3.25, .24, colors.edge);
       this.box(x, 2.51, 22.81, .85, .52, .084, '#202f3d');
@@ -273,7 +317,7 @@ export class World {
     this.sign('BRIDGE ACCESS', 9.9, 2.27, 22.9, 2.24, .34);
     this.door('crewAccess', -10.65, 30.5, 2.63, 0, 2.44);
     this.door('bridgeAccess', 9.95, 22.35, 2.73, 0, 2.64);
-    this.deckLight(0, 4.15, 23.08, '#efd2a2', 32);
+    this.deckLight(0, 4.15, 23.08, '#ecd2ab', 26);
     this.deckLight(-8.26, 2.8, 21.9, '#f2a355', 15);
     this.deckLight(8.4, 2.85, 22, '#c2e4e5', 17);
     this.deckLight(-7.7, 4.08, 22.9, '#eb4931', 20, true);
@@ -457,6 +501,52 @@ export class World {
     this.box(-9.25, 1.52, -22.65, .055, 3.22, .064, colors.edge);
     for (let y = .22; y < 3.4; y += .30) this.box(-9.75, y, -22.66, 1, .055, .07, colors.edge);
   }
+  private shipDetail() {
+    const y = heights[1], bridge = heights[2];
+    // Keep scenic details against walls and on existing furniture to preserve routes.
+    for (const x of [-6.86, -6.56, -6.26]) {
+      this.cylinder(x, y + 1.95, 24.51, .092, .125, '#c9b99a');
+      this.box(x, y + 1.86, 24.51, .255, .032, .26, '#827760');
+    }
+    this.box(-6.53, y + 1.82, 24.59, 1.27, .082, .48, '#656d68');
+    this.box(4.01, y + .61, 23.36, .44, .12, .32, '#c6b79b');
+    this.box(5.98, y + .66, 23.44, .42, .24, .55, '#566877', 0, -.12);
+    this.sign('ENGINE WATCH  /  04–08', 5.25, y + 1.87, 3.57, 2.25, .29);
+    this.sign('MESS  /  KEEP GALLEY SECURE', -5.18, y + 1.9, 26.85, 2.19, .29);
+    this.deckLight(-5.78, y + 2.55, 24.7, '#e0a454', 24);
+    this.deckLight(5.91, y + 1.92, 5.77, '#91b9ad', 18);
+    this.deckLight(-.1, bridge + 2.48, 8.2, '#67c7bf', 11);
+    for (const [x, z] of [[7.49, 7.1], [7.49, 8.17]]) {
+      this.box(x, y + 2.04, z, .105, .88, .88, '#33474e');
+      const fan = new T.Group();
+      fan.position.set(x - .069, y + 2.04, z);
+      for (let i = 0; i < 5; i++) {
+        const pivot = new T.Group();
+        pivot.rotation.x = i * Math.PI * 2 / 5;
+        pivot.add(mesh(.018, .29, .11, '#94a6a1', -.014, .162, .025));
+        fan.add(pivot);
+      }
+      this.fans.push(fan);
+      this.scene.add(fan);
+      for (let bar = -.32; bar <= .32; bar += .107) this.box(x - .10, y + 2.04 + bar, z, .045, .023, .76, '#293b44');
+    }
+    this.antenna.position.set(-4.2, bridge + 5.88, 12.8);
+    this.antenna.add(mesh(2.08, .09, .16, '#9badaf'), mesh(.10, .12, .4, '#879f9e'));
+    this.scene.add(this.antenna);
+    this.beacon.position.set(.42, .72, -58.2);
+    this.beacon.add(mesh(.063, .075, .21, '#8fe5d1', 0, 0, 0, 2.9));
+    this.scene.add(this.beacon);
+    this.cylinder(5.82, 1.38, 22.97, .077, 2.7, '#7c786c');
+    this.cylinder(5.39, 2.69, 22.97, .077, .86, '#7c786c', true);
+    this.cylinder(-5.74, 1.28, 22.93, .067, 2.54, '#566b70');
+    for (const y of [.68, 1.95, 2.57]) this.box(5.82, y, 22.96, .20, .083, .16, '#515c60');
+    for (const x of [-6.1, 6.1]) {
+      this.box(x, 3.88, 22.92, .41, .28, .34, '#849097');
+      this.box(x, 3.89, 23.11, .25, .094, .055, '#93aeb1', .35);
+    }
+    this.sign('MUSTER STATION  /  AFT', 4.38, 1.18, 23.01, 1.5, .26);
+    this.sign('NO SMOKING  /  FUEL TRANSFER', -6.27, 1.47, 23.03, 1.58, .30);
+  }
   door(id: string, x: number, z: number, w: number, deck: Deck, h: number) {
     const group = new T.Group(), base = heights[deck];
     group.position.set(x, base, z);
@@ -498,11 +588,18 @@ export class World {
     this.sweep.push({ light, beam, phase });
     this.box(x, y - .23, z, .52, .33, .45, '#7998a3', .2);
   }
-  update(time: number, dt: number, tier: number, quality: string, eye: T.Vector3) {
+  update(time: number, dt: number, tier: number, quality: string, eye: T.Vector3, signal = false) {
     this.sea.uniforms.time.value = time;
-    this.spray.position.x = Math.sin(time * .75) * 1.6;
-    this.spray.position.y = Math.sin(time * 1.2) * .29;
-    this.spray.visible = quality !== 'Low' && eye.y > -1.6;
+    this.sea.uniforms.storm.value = tier * .2;
+    const wheelhouse = eye.y > 5.21 && eye.y < 7.95 && eye.z > 6.25 && eye.z < 14.57 && Math.abs(eye.x) < 7.65;
+    this.weather.update(time, tier, quality, eye.y < -1.4 || wheelhouse);
+    this.trimLight.visible = quality !== 'Low';
+    this.trimLight.intensity = eye.y < -1.4 ? .17 : .53;
+    this.alarmWash = T.MathUtils.damp(this.alarmWash, tier >= 2 ? tier / 4 : 0, 2.4, dt);
+    this.antenna.rotation.y = time * 1.17;
+    this.beacon.visible = signal;
+    this.beacon.rotation.y = time * 2.8;
+    for (const fan of this.fans) fan.rotation.x = -time * 6.8;
     this.sunlight.castShadow = quality === 'High';
     for (const { light, beam, phase } of this.sweep) {
       light.visible = quality !== 'Low';
@@ -518,7 +615,7 @@ export class World {
     for (const fixture of this.fixtures) {
       const d = fixture.position.distanceToSquared(eye);
       const sameInterior = (eye.y < -1.8) === (fixture.position.y < -.4);
-      const pulse = fixture.alarm && tier >= 2 ? .55 + .45 * Math.sin(time * (2 + tier) + fixture.position.x) : 1;
+      const pulse = fixture.alarm ? .25 + this.alarmWash * (.56 + .29 * Math.sin(time * 2.7 + fixture.position.x)) : 1;
       fixture.score = sameInterior ? fixture.intensity / (20 + d) : -1;
       fixture.glow.visible = !low && sameInterior && d < 300;
       fixture.glow.material.opacity = (.2 + pulse * .65) * (1 - T.MathUtils.smoothstep(d, 160, 300));
@@ -532,7 +629,7 @@ export class World {
       light.color.copy(fixture.color);
       const d = fixture.position.distanceToSquared(eye);
       light.intensity = fixture.score < 0 ? 0 : fixture.intensity * (1 - T.MathUtils.smoothstep(d, 130, 570));
-      if (fixture.alarm && tier >= 2) light.intensity *= .55 + .45 * Math.sin(time * (2 + tier) + fixture.position.x);
+      if (fixture.alarm) light.intensity *= .28 + this.alarmWash * (.74 + .48 * Math.sin(time * 2.7 + fixture.position.x));
     }
     for (const door of this.doors.values()) door.group.position.y = T.MathUtils.damp(door.group.position.y, door.base + (door.open ? 3.2 : 0), 8, dt);
   }

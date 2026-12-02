@@ -20,11 +20,11 @@ export function snapshot(guards: Guard[], elapsed: number) {
   return guards.filter(g => !g.dead && g.active && g.spec.tracked && (Math.floor(elapsed / 3) + g.spec.id.length) % 5 !== 0)
     .map(g => ({ id: g.spec.id, x: g.position.x, z: g.position.z, deck: g.spec.deck }));
 }
-export function paintMap(canvas: HTMLCanvasElement, world: World, save: Save, deck: Deck, objective: Point | undefined, signals: Signal[], mini: boolean) {
+export function paintMap(canvas: HTMLCanvasElement, world: World, save: Save, deck: Deck, objective: Point | undefined, signals: Signal[], mini: boolean, debrief = false) {
   const context = canvas.getContext('2d')!, { width, height } = canvas;
   const flags = new Set(save.flags), visited = new Set(save.visited);
   const limits = deck === 0 ? [-62, 38] : deck === 1 ? [3.3, 30.8] : [4, 21.7];
-  const scale = mini ? 4.2 : Math.min(11, (height - 32) / (limits[1] - limits[0]));
+  const scale = mini ? 4.2 : Math.min(11, (width - 22) / 26, (height - (debrief ? 16 : 32)) / (limits[1] - limits[0]));
   const cx = mini ? save.x : 0, cz = mini ? save.z : (limits[0] + limits[1]) / 2;
   const X = (x: number) => width / 2 + (x - cx) * scale, Y = (z: number) => height / 2 + (z - cz) * scale;
   const shipX = deck === 2 ? 10.1 : 13;
@@ -50,7 +50,7 @@ export function paintMap(canvas: HTMLCanvasElement, world: World, save: Save, de
   context.strokeStyle = '#8aacb5a0';
   context.stroke();
   context.clip();
-  context.fillStyle = '#36565d';
+  context.fillStyle = debrief ? '#568d8d' : '#36565d';
   for (const item of visited) {
     const [d, x, z] = item.split(':').map(Number);
     if (d === deck) context.fillRect(X(x * 3.8), Y(z * 3.8), 3.8 * scale + .5, 3.8 * scale + .5);
@@ -66,7 +66,7 @@ export function paintMap(canvas: HTMLCanvasElement, world: World, save: Save, de
     context.strokeRect(X(solid.x - solid.w / 2), Y(solid.z - solid.l / 2), solid.w * scale, solid.l * scale);
   }
   context.restore();
-  if (!mini) {
+  if (!mini && !debrief) {
     context.font = '12px monospace';
     for (const room of rooms) {
       if (room.deck !== deck || (!visited.has(region(room.x, room.z, deck)) && (!room.reveal || !flags.has(room.reveal)))) continue;
@@ -103,7 +103,7 @@ export function paintMap(canvas: HTMLCanvasElement, world: World, save: Save, de
     context.strokeRect(-3.5, -3.5, 7, 7);
     context.restore();
   }
-  if (save.deck === deck) {
+  if (save.deck === deck && !debrief) {
     context.save();
     context.translate(X(save.x), Y(save.z));
     context.rotate(-save.yaw);

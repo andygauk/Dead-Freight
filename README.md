@@ -4,7 +4,9 @@
 
 [Play Dead Freight](https://andygauk.github.io/Dead-Freight/) · [Release history](https://github.com/andygauk/Dead-Freight/releases) · [MIT licence](LICENSE)
 
-![Dead Freight's operation menu shows the deck of the MV Blackwater at night](docs/screenshots/operation-menu.webp)
+![The operative stands on the rain-swept stern of the MV Blackwater](docs/screenshots/v4/stern.webp)
+
+V4 brings new rigged characters, directional reactions, North Atlantic weather and a danger-responsive soundscape to the five-mission campaign. The [V4 development report](docs/V4.md) includes a visual comparison with V3 and the test results.
 
 Board the MV Blackwater, recover the crew, and track a suspicious container through five linked missions. Noise, sightings, and discovered bodies raise a persistent danger level. Guards investigate, search, coordinate, and bring in reinforcements as the situation escalates.
 
@@ -14,7 +16,7 @@ Board the MV Blackwater, recover the crew, and track a suspicious container thro
 
 ## Play
 
-Open [Dead Freight](https://andygauk.github.io/Dead-Freight/) in a desktop browser with WebGL 2. Select **New Operation** and click the play area when prompted to capture the mouse. If the browser blocks mouse capture, select **Use Keyboard Camera** on the pause screen. Saves live in the current browser. Balanced and High adjust render resolution when frame times rise.
+Open [Dead Freight](https://andygauk.github.io/Dead-Freight/) in a desktop browser with WebGL 2. Select **New Operation** and click the play area when prompted to capture the mouse. If the browser blocks mouse capture, select **Use Keyboard Camera** on the pause screen. Saves live in the current browser. Balanced and High adjust render resolution when frame times rise. Low disables rain, searchlights, and dynamic shadows. The Camera motion setting controls optional camera roll and first-person head bob and defaults to zero when your system requests reduced motion.
 
 | Action | Control |
 | --- | --- |
@@ -45,12 +47,12 @@ npm test
 npm run build
 ```
 
-Set `CHROME_BIN` to use an existing Chromium installation. The browser playthrough covers the five missions alongside pointer capture, arrow-key aiming, guard perception, and checkpoint recovery. The static build is written to `dist/`. GitHub Actions tests and deploys changes from `main` to GitHub Pages.
+Set `CHROME_BIN` to use an existing Chromium installation. The browser playthrough covers all five missions, pointer capture, arrow-key aiming, guard perception, hit reactions, checkpoint recovery, and the exploration debrief. The static build is written to `dist/`. GitHub Actions tests and deploys changes from `main` to GitHub Pages.
 
 ## Project layout
 
 - [`src/`](src/) contains the Three.js renderer, guard AI, controls, missions, HUD, and synthesized audio.
-- [`art/`](art/) contains the editable Blender rig and its generator. Regenerate the GLB from the repository root with `blender -b -t 2 -P art/build_guard.py` using Blender 4.3.
+- [`art/`](art/) contains the editable Blender guard rig and the source for all character variants. From the repository root, run `blender -b -t 2 -P art/build_guard.py` to generate the original guard. Append `-- operative`, `-- deckhand`, `-- engineer`, `-- vale`, `-- response`, or `-- lookout` to export another rig. Use Blender 4.3.
 - [`tests/`](tests/) contains the automated browser playthrough.
 
 ## Release history

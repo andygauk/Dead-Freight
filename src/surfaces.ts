@@ -27,9 +27,9 @@ const hash = (x: number, y: number) => {
 function noise(x: number, y: number, period: number) {
   const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j;
   const sx = u * u * (3 - 2 * u), sy = v * v * (3 - 2 * v);
-  const next = (i + 1) % period;
-  return T.MathUtils.lerp(T.MathUtils.lerp(hash(i, j), hash(next, j), sx),
-    T.MathUtils.lerp(hash(i, j + 1), hash(next, j + 1), sx), sy);
+  const column = i % period, next = (column + 1) % period;
+  return T.MathUtils.lerp(T.MathUtils.lerp(hash(column, j), hash(next, j), sx),
+    T.MathUtils.lerp(hash(column, j + 1), hash(next, j + 1), sx), sy);
 }
 export function nightSky() {
   const texture = canvasTexture(768, 256, context => {
@@ -37,9 +37,9 @@ export function nightSky() {
     for (let y = 0; y < image.height; y++) for (let x = 0; x < image.width; x++) {
       const u = x / image.width, v = y / image.height;
       const horizon = Math.exp(-Math.abs(v - .5) * 11);
-      const cloud = noise(u * 12, v * 23, 12) * .69 + noise(u * 36, v * 64, 36) * .31;
-      const band = Math.max(0, 1 - Math.abs(v - .42) * 6);
-      const clouds = Math.max(0, (cloud - .44) * 2) * band;
+      const cloud = noise(u * 12 + v * 5, v * 26, 12) * .69 + noise(u * 36, v * 69, 36) * .31;
+      const band = Math.max(0, 1 - Math.abs(v - .45) * 4.7);
+      const clouds = T.MathUtils.smoothstep(cloud, .40, .81) * band;
       const pixel = (x + y * image.width) * 4;
       image.data[pixel] = 9 + horizon * 18 + clouds * 21;
       image.data[pixel + 1] = 17 + horizon * 30 + clouds * 28;
