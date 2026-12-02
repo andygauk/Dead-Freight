@@ -15,6 +15,8 @@ Open the local address Vite prints. Click **New Operation** to capture the mouse
 
 Shots, sprints, discoveries, and confirmed sightings affect the guards around you. Danger carries across missions. Crouch to reduce noise, use cover to break line of sight, and search fallen patrols for compatible ammunition. The game saves checkpoints to this browser's local storage.
 
+Balanced and High automatically lower the 3D render resolution when frame times rise. The HUD keeps its native resolution. Mouse capture uses raw input when the browser supports it and falls back to standard pointer lock. If capture ends, resume from the pause screen.
+
 ## Build and deploy
 
 ```sh

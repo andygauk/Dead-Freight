@@ -17,6 +17,7 @@ import { paintMap, region, snapshot, type Point, type Signal } from './intel';
 import { hostage, prop, type Item } from './mission';
 import { updateGuards, type Noise } from './stealth';
 import * as ui from './ui';
+import { RenderBudget } from './render-budget';
 
 const { byId, overlay } = ui;
 type Mode = 'menu' | 'settings' | 'controls' | 'play' | 'pause' | 'map' | 'log' | 'puzzle' | 'failure' | 'results' | 'insertion' | 'extraction';
@@ -27,7 +28,7 @@ const up = new T.Vector3(0, 1, 0);
 const cameraNames = ['THIRD PERSON', 'FIRST PERSON', 'WEAPON SIGHTS', 'SNIPER SCOPE'];
 
 export class Game {
-  renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer = new T.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   world = new World();
   settings: Settings = { ...settingsDefaults, ...read<Settings>(settingsKey) };
   checkpoint = read<Save>(saveKey);
@@ -88,6 +89,12 @@ export class Game {
   private interaction?: Item;
   private hasLock = false;
   private needsRender = true;
+  private capturePending = false;
+  private captureFailed = false;
+  private boom = 1;
+  private shoulder = new T.Vector3();
+  private focus = new T.Vector3();
+  private renderBudget = new RenderBudget();
   get flags() { return this.save.flags; }
   get tier() { return Math.min(4, Math.floor(this.save.danger / 20)); }
   get difficulty() { return difficulties[this.save.difficulty] ?? difficulties.Agent; }
@@ -97,10 +104,10 @@ export class Game {
   constructor() {
     const renderer = this.renderer;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = T.PCFSoftShadowMap;
+    renderer.shadowMap.type = T.PCFShadowMap;
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.25;
-    renderer.autoClear = false;
+    this.view.background = null;
     renderer.domElement.tabIndex = 0;
     renderer.domElement.setAttribute('aria-label', 'Dead Freight game view');
     byId('game').append(renderer.domElement);
@@ -117,15 +124,16 @@ export class Game {
     requestAnimationFrame(this.frame);
   }
   resize = () => {
-    const quality = this.settings.quality;
-    const dpr = Math.min(devicePixelRatio, quality === 'Low' ? .78 : quality === 'High' ? 1.65 : 1.12);
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(innerWidth, innerHeight);
+    this.updateResolution();
     this.camera.aspect = this.viewCamera.aspect = innerWidth / innerHeight;
     this.camera.updateProjectionMatrix();
     this.viewCamera.updateProjectionMatrix();
     this.needsRender = true;
   };
+  private updateResolution() {
+    const dpr = this.renderBudget.pixelRatio(innerWidth, innerHeight, devicePixelRatio, this.settings.quality);
+    this.renderer.setDrawingBufferSize(innerWidth, innerHeight, dpr);
+  }
   controls() {
     addEventListener('resize', this.resize);
     addEventListener('blur', () => { this.keys.clear(); this.firing = this.aiming = false; if (this.playing) this.pause(); });
@@ -136,7 +144,11 @@ export class Game {
         this.lock();
         return;
       }
-      if (e.button === 0) { this.firing = true; this.fire(); }
+      if (e.button === 0) {
+        this.firing = true;
+        this.updateCamera(0);
+        this.fire();
+      }
       if (e.button === 2) this.aiming = true;
     });
     addEventListener('mouseup', e => {
@@ -145,11 +157,11 @@ export class Game {
     });
     document.addEventListener('pointerlockchange', () => {
       const locked = document.pointerLockElement === this.renderer.domElement;
-      if (!locked && this.hasLock && this.playing) this.pause();
+      if (!locked && this.hasLock && this.playing) this.pause('Mouse capture ended. Resume to recapture it.');
       this.hasLock = locked;
     });
     addEventListener('mousemove', e => {
-      if (!this.playing || document.pointerLockElement !== this.renderer.domElement) return;
+      if (!this.playing || document.pointerLockElement !== this.renderer.domElement || !Number.isFinite(e.movementX + e.movementY)) return;
       const scale = this.settings.sensitivity * (this.perspective === 3 ? .00062 : this.perspective === 2 ? .00155 : .0022) * (this.aiming ? .67 : 1);
       this.save.yaw -= e.movementX * scale;
       this.pitch = limit(this.pitch - e.movementY * scale, -1.41, 1.34);
@@ -216,7 +228,7 @@ export class Game {
     });
     overlay.addEventListener('input', e => {
       const element = e.target as HTMLInputElement, setting = element.dataset.setting;
-      if (setting === 'quality') { this.settings.quality = element.value; this.resize(); }
+      if (setting === 'quality') { this.settings.quality = element.value; this.renderBudget.reset(); this.resize(); }
       if (setting === 'sensitivity') { this.settings.sensitivity = Number(element.value); byId('sensOut').textContent = this.settings.sensitivity.toFixed(2); }
       if (setting === 'volume') {
         this.settings.volume = Number(element.value);
@@ -227,12 +239,26 @@ export class Game {
       write(settingsKey, this.settings);
     });
   }
-  lock() {
+  async lock() {
+    const canvas = this.renderer.domElement;
+    if (this.capturePending || document.pointerLockElement === canvas) return;
+    this.capturePending = true;
+    this.captureFailed = false;
+    canvas.focus({ preventScroll: true });
     try {
-      this.renderer.domElement.focus({ preventScroll: true });
-      const result = this.renderer.domElement.requestPointerLock();
-      if (result) void result.catch(() => { if (this.playing) this.toast('Click the game view to capture the mouse.'); });
-    } catch { if (this.playing) this.toast('Click the game view to capture the mouse.'); }
+      await canvas.requestPointerLock({ unadjustedMovement: true });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'NotSupportedError') {
+        try {
+          await canvas.requestPointerLock();
+        } catch {
+          this.captureFailed = true;
+        }
+      } else this.captureFailed = true;
+    } finally {
+      this.capturePending = false;
+    }
+    if (this.captureFailed && this.playing) this.pause('Mouse capture was blocked. Resume to try again.');
   }
   showMenu() {
     this.pauseFor('menu');
@@ -250,9 +276,9 @@ export class Game {
     if (document.pointerLockElement) document.exitPointerLock();
     hud.hidden = !['puzzle'].includes(mode);
   }
-  pause() {
+  pause(message?: string) {
     this.pauseFor('pause');
-    ui.pauseScreen(this.save);
+    ui.pauseScreen(this.save, message);
   }
   showMap(deck: Deck) {
     this.pauseFor('map');
@@ -267,6 +293,7 @@ export class Game {
     byId('mapIntel').textContent = notes.join('  /  ') || 'Explore the ship to reveal its layout.';
   }
   resume() {
+    this.captureFailed = false;
     this.audio.start(this.settings.volume);
     this.beginPlay();
     this.lock();
@@ -279,6 +306,7 @@ export class Game {
     hud.hidden = false;
     this.needsRender = true;
     this.updateCamera(.18, true);
+    if (this.captureFailed) this.pause('Mouse capture was blocked. Resume to try again.');
   }
   newOperation() {
     this.load(fresh(this.settings.difficulty));
@@ -811,20 +839,26 @@ export class Game {
     this.forward.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
     this.eye.copy(this.spy.root.position).addScaledVector(up, this.crouch ? 1.22 : 1.65);
     const right = new T.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
-    const pos = this.eye.clone();
     if (this.perspective === 0) {
-      const desired = this.eye.clone().addScaledVector(right, .85).addScaledVector(this.forward, this.aiming ? -2.36 : -3.45).addScaledVector(up, .38);
-      const fraction = this.world.obstruction(this.eye, desired, .17);
-      pos.lerp(desired, Math.max(.015, fraction - (fraction < 1 ? .055 : 0)));
-      pos.y = Math.max(pos.y, this.ground + .28);
-      if (this.save.deck === 1 && this.currentRamp < 0) pos.y = Math.min(pos.y, heights[1] + 2.62);
-      const smoothed = this.camera.position.clone().lerp(pos, snap ? 1 : 1 - Math.exp(-dt * 20));
-      this.camera.position.copy(this.world.obstruction(this.eye, smoothed, .14) < .98 ? pos : smoothed);
-    } else this.camera.position.copy(pos);
-    this.camera.lookAt(this.eye.clone().addScaledVector(this.forward, 38));
+      const distance = this.aiming ? 2.36 : 3.45;
+      this.shoulder.copy(this.eye).addScaledVector(right, .85);
+      this.shoulder.x += Math.sin(yaw) * distance;
+      this.shoulder.z += Math.cos(yaw) * distance;
+      this.shoulder.y += .38 - Math.sin(pitch) * .60;
+      this.shoulder.y = Math.max(this.shoulder.y, this.ground + .28);
+      if (this.save.deck === 1 && this.currentRamp < 0) this.shoulder.y = Math.min(this.shoulder.y, heights[1] + 2.62);
+      const fraction = this.world.obstruction(this.eye, this.shoulder, .17);
+      const available = Math.max(.015, fraction - (fraction < 1 ? .055 : 0));
+      this.boom = snap || available < this.boom ? available : T.MathUtils.damp(this.boom, available, 18, dt);
+      this.camera.position.lerpVectors(this.eye, this.shoulder, this.boom);
+    } else this.camera.position.copy(this.eye);
+    this.camera.lookAt(this.focus.copy(this.eye).addScaledVector(this.forward, 38));
     const fov = [this.aiming ? 58 : 67, this.aiming ? 57 : 67, 43, 19][this.perspective];
-    this.camera.fov = snap ? fov : T.MathUtils.damp(this.camera.fov, fov, 20, dt);
-    this.camera.updateProjectionMatrix();
+    if (this.camera.fov !== fov) {
+      const next = snap ? fov : T.MathUtils.damp(this.camera.fov, fov, 20, dt);
+      this.camera.fov = Math.abs(next - fov) < .04 ? fov : next;
+      this.camera.updateProjectionMatrix();
+    }
     this.spy.root.visible = this.perspective === 0;
     const kick = this.recoil * 3;
     const punch = Math.max(0, 1 - (this.activeClock - this.lastMelee) * 3.5);
@@ -976,17 +1010,25 @@ export class Game {
     this.clock += dt;
     const interactive = this.mode === 'play' || this.mode === 'puzzle';
     const cinema = this.mode === 'insertion' || this.mode === 'extraction';
+    if (this.renderBudget.observe(timestamp, interactive || cinema, this.settings.quality)) this.updateResolution();
     if (interactive) this.simulate(dt);
     if (cinema) this.cinematic();
     if (interactive || cinema || this.needsRender) {
       this.needsRender = false;
       this.world.update(this.clock, dt, this.tier, this.settings.quality, this.camera.position);
+      const range = this.perspective === 3 ? 100 : 46;
+      for (const guard of this.guardList) {
+        const position = guard.position;
+        const close = Math.abs(position.y - this.camera.position.y) < 7 && position.distanceToSquared(this.camera.position) < range * range;
+        guard.figure.root.visible = close && (guard.active || guard.dead && this.save.drops.some(drop => drop[0] === guard.spec.id));
+      }
       const renderer = this.renderer;
-      renderer.clear();
       renderer.render(this.world.scene, this.camera);
       if (interactive && this.perspective > 0 && this.perspective < 3) {
         renderer.clearDepth();
+        renderer.autoClear = false;
         renderer.render(this.view, this.viewCamera);
+        renderer.autoClear = true;
       }
     }
   };

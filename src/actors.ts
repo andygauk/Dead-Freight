@@ -2,7 +2,12 @@ import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mesh } from './world';
 import { heights, type Deck, type WeaponId } from './data';
+import { glowTexture } from './surfaces';
 
+const contactGeometry = new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+const contactMaterial = new T.MeshBasicMaterial({
+  map: glowTexture(), color: '#080d12', transparent: true, opacity: .86, depthWrite: false,
+});
 const rounded = new RoundedBoxGeometry(1, 1, 1, 2, .17);
 function soft(...args: Parameters<typeof mesh>) {
   const object = mesh(...args);
@@ -22,7 +27,10 @@ export class Figure {
     const vest = spy ? '#161e27' : '#323c35';
     const pants = military ? suit : '#364752';
     const skin = military ? '#a1846e' : '#be987e';
-    this.root.add(this.body);
+    const contact = new T.Mesh(contactGeometry, contactMaterial);
+    contact.position.y = .012;
+    contact.scale.set(1.05, 1, .87);
+    this.root.add(contact, this.body);
     this.body.add(soft(.48, .62, .28, suit, 0, 1.18));
     this.body.add(soft(.44, .24, .27, pants, 0, .83));
     this.body.add(soft(.48, .085, .33, vest, 0, .92));
@@ -58,7 +66,7 @@ export class Figure {
       if (military) leg.add(soft(.145, .15, .055, vest, 0, -.349, -.096));
       this.body.add(arm, leg);
     }
-    this.root.traverse(object => { if (object instanceof T.Mesh) object.castShadow = true; });
+    this.body.traverse(object => { if (object instanceof T.Mesh) object.castShadow = true; });
   }
   private held?: T.Group;
   private baton = soft(.072, .072, .51, '#4d605f', .025, -.48, -.23);

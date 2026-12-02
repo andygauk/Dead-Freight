@@ -60,8 +60,48 @@ try {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByLabel('Graphics quality').selectOption('Low');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.evaluate(() => {
+    const canvas = testGame.renderer.domElement;
+    const request = canvas.requestPointerLock.bind(canvas);
+    window.captureAttempts = [];
+    canvas.requestPointerLock = options => {
+      window.captureAttempts.push(Boolean(options?.unadjustedMovement));
+      if (options?.unadjustedMovement) return Promise.reject(new DOMException('Raw input unavailable', 'NotSupportedError'));
+      return request();
+    };
+  });
   await page.getByRole('button', { name: 'New Operation' }).click();
   await page.keyboard.press('Space');
+  await page.waitForFunction(() => document.pointerLockElement?.tagName === 'CANVAS');
+  assert.deepEqual(await page.evaluate(() => window.captureAttempts), [true, false]);
+  await page.evaluate(() => {
+    const { camera, renderBudget, world } = testGame;
+    const check = (value, note) => { if (!value) throw new Error(note); };
+    const yaw = testGame.save.yaw;
+    const pitch = testGame.pitch;
+    const before = camera.position.clone();
+    window.dispatchEvent(new MouseEvent('mousemove', { movementX: 120, movementY: -24 }));
+    testGame.updateCamera(0);
+    check(Math.abs(testGame.save.yaw - yaw) > .25 && camera.position.distanceTo(before) > .5,
+      'Mouse turn reaches the shoulder camera on the same update even with no elapsed time');
+    testGame.save.yaw = yaw;
+    testGame.pitch = pitch;
+    testGame.updateCamera(0, true);
+
+    const fullRatio = renderBudget.pixelRatio(1920, 1080, 1, 'Balanced');
+    let lowered = false;
+    for (let t = 40; t < 2700; t += 40) lowered = renderBudget.observe(t, true, 'Balanced') || lowered;
+    check(lowered && renderBudget.pixelRatio(1920, 1080, 1, 'Balanced') < fullRatio, 'Slow frames reduce drawing-buffer size');
+    renderBudget.reset();
+    const lightCount = () => world.scene.children.filter(object => object.isPointLight && object.visible).length;
+    world.update(1, .016, 0, 'Balanced', camera.position);
+    const count = lightCount();
+    world.update(2.7, .016, 4, 'Balanced', camera.position.clone().set(8, 1.7, -41));
+    check(lightCount() === count && count === 5, 'Crossing compartments and alarm changes keep the same shader light counts');
+    document.exitPointerLock();
+  });
+  await page.getByText('Mouse capture ended. Resume to recapture it.').waitFor();
+  await page.getByRole('button', { name: 'Resume Operation' }).click();
   await page.waitForFunction(() => document.pointerLockElement?.tagName === 'CANVAS');
   await page.keyboard.press('Space');
   assert.equal(await page.evaluate(() => testGame.perspective), 1);

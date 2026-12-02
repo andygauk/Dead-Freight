@@ -51,10 +51,10 @@ export function settingsScreen(settings: Settings) {
   screen('SYSTEM OPTIONS', 'Settings', `<div class="settings-grid">
     <label for="quality">Graphics quality</label><select id="quality" data-setting="quality">${['Low', 'Balanced', 'High'].map(q => `<option ${q === settings.quality ? 'selected' : ''}>${q}</option>`).join('')}</select>
     <label for="sensitivity">Mouse sensitivity</label><div class="slider"><input id="sensitivity" data-setting="sensitivity" type="range" min=".35" max="2.5" step=".05" value="${settings.sensitivity}"><output id="sensOut">${settings.sensitivity.toFixed(2)}</output></div>
-    <label for="volume">Audio volume</label><div class="slider"><input id="volume" data-setting="volume" type="range" min="0" max="1" step=".05" value="${settings.volume}"><output id="volumeOut">${Math.round(settings.volume * 100)}%</output></div></div>`);
+    <label for="volume">Audio volume</label><div class="slider"><input id="volume" data-setting="volume" type="range" min="0" max="1" step=".05" value="${settings.volume}"><output id="volumeOut">${Math.round(settings.volume * 100)}%</output></div></div><p class="panel-note">Balanced and High lower render resolution during sustained frame drops.</p>`);
 }
-export function pauseScreen(save: Save) {
-  screen('OPERATION SUSPENDED', 'Paused', `<p class="panel-note">Mission ${save.mission + 1} / ${missions[save.mission].name}</p><div class="pause-actions">
+export function pauseScreen(save: Save, message?: string) {
+  screen('OPERATION SUSPENDED', 'Paused', `<p class="panel-note">Mission ${save.mission + 1} / ${missions[save.mission].name}</p>${message ? `<p class="panel-note" role="status">${message}</p>` : ''}<div class="pause-actions">
     <button class="primary" data-action="resume">${resume}<span>Resume Operation</span></button><div class="small-actions">${buttons()}</div>
     <button class="outline" data-action="menu">Main Menu</button></div>`, '');
 }

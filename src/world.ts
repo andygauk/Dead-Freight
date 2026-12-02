@@ -1,10 +1,12 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { heights, type Deck } from './data';
+import { containerPaint, glowTexture, nightSky } from './surfaces';
 
 export type Solid = { x: number; z: number; w: number; l: number; deck: Deck; y: number; h: number; active: boolean };
 export type Door = { group: T.Group; solid: Solid; open: boolean; base: number };
 export type Position = { x: number; z: number };
+type Fixture = { position: T.Vector3; color: T.Color; intensity: number; alarm: boolean; glow: T.Sprite; score: number };
 export const bounds = { minX: -12.5, maxX: 12.5, minZ: -61, maxZ: 37.5 };
 const mats = new Map<string, T.MeshStandardMaterial>();
 export function material(color: string, glow = 0) {
@@ -50,7 +52,7 @@ function deckFinish() {
   texture.colorSpace = T.SRGBColorSpace;
   texture.wrapS = texture.wrapT = T.RepeatWrapping;
   texture.anisotropy = 4;
-  return new T.MeshStandardMaterial({ color: '#788f99', metalness: .42, roughness: .48, map: texture });
+  return new T.MeshStandardMaterial({ color: '#788f99', metalness: .26, roughness: .35, map: texture, bumpMap: texture, bumpScale: .009 });
 }
 export const ramps = [
   { x: -10.65, w: 2.55, low: 23.2, high: 32, end: 1 as const },
@@ -66,15 +68,21 @@ export class World {
   private decking = deckFinish();
   private sea: T.ShaderMaterial;
   private sweep: { light: T.SpotLight; beam: T.Mesh; phase: number }[] = [];
-  private beacons: T.PointLight[] = [];
   private spray: T.Points;
-  private lamps: T.PointLight[] = [];
+  private fixtures: Fixture[] = [];
+  private lamps = Array.from({ length: 5 }, () => new T.PointLight('#ffffff', 0, 12, 2));
+  private glow = glowTexture();
+  private containerMap = containerPaint();
+  private containerSkins = new Map<string, T.MeshStandardMaterial>();
+  private beamAxis = new T.Vector3(0, -1, 0);
+  private beamDirection = new T.Vector3();
   sunlight: T.DirectionalLight;
   constructor() {
-    this.scene.background = new T.Color('#0b1826');
+    this.scene.background = nightSky();
+    this.scene.backgroundIntensity = .88;
     this.scene.fog = new T.FogExp2('#172735', .015);
-    this.scene.add(new T.HemisphereLight('#b0d5ee', '#344047', 2.1));
-    this.sunlight = new T.DirectionalLight('#accce7', 1.35);
+    this.scene.add(new T.HemisphereLight('#acd6ed', '#506071', 1.87));
+    this.sunlight = new T.DirectionalLight('#b8dbff', 1.72);
     this.sunlight.position.set(-19, 37, -30);
     this.sunlight.target.position.set(0, 0, -12);
     const shadow = this.sunlight.shadow.camera;
@@ -84,7 +92,7 @@ export class World {
     this.sunlight.shadow.bias = -.0004;
     this.sunlight.shadow.normalBias = .06;
     this.sunlight.shadow.mapSize.set(1024, 1024);
-    this.scene.add(this.sunlight, this.sunlight.target);
+    this.scene.add(this.sunlight, this.sunlight.target, ...this.lamps);
     this.sea = new T.ShaderMaterial({
       uniforms: { time: { value: 0 } },
       vertexShader: `uniform float time;
@@ -99,23 +107,33 @@ export class World {
       varying vec3 vPos;
       void main() {
         vec2 p=vPos.xz;
-        float a=sin(p.x*.88+p.y*.43+time*1.2)+sin(p.x*.24-p.y*1.14-time*.73)*.55;
-        float b=sin(p.y*.28+p.x*.17+time*.71)*.5+.5;
-        float foam=smoothstep(1.04,1.52,a);
-        float wake=smoothstep(21.,13.6,abs(p.x))*smoothstep(-65.,-50.,p.y)*(.3+.7*b);
-        float moon=pow(max(0.,1.-abs(p.x+21.)/(20.+abs(p.y)*.17)),4.)*.45;
-        vec3 col=vec3(.025,.074,.104)+vec3(.04,.13,.17)*(b*.44+foam*.52+moon)+vec3(.11,.17,.19)*foam*wake;
-        float haze=1.-exp(-length(cameraPosition-vPos)*.009);
-        gl_FragColor=vec4(mix(col,vec3(.083,.139,.185),haze),1.);
+        vec3 viewDirection=normalize(cameraPosition-vPos);
+        float swellA=p.x*.29+p.y*.16+time*1.3;
+        float swellB=p.y*.57-p.x*.18-time*.86;
+        float ripple=p.x*1.7+p.y*.67-time*1.68;
+        vec3 normal=normalize(vec3(-cos(swellA)*.14+cos(swellB)*.09-sin(ripple)*.095,1.0,-cos(swellA)*.09-cos(swellB)*.21-sin(ripple)*.055));
+        vec3 moon=normalize(vec3(-.56,.24,-.76));
+        float glint=pow(max(0.,dot(reflect(-moon,normal),viewDirection)),27.);
+        float fresnel=pow(1.-max(0.,dot(normal,viewDirection)),4.);
+        float foam=smoothstep(1.1,1.7,sin(swellA)*.66+sin(swellB)*.83+sin(ripple)*.29);
+        float wake=(1.-smoothstep(13.9,22.,abs(p.x)))*smoothstep(-62.,-47.,p.y);
+        vec3 col=mix(vec3(.024,.077,.099),vec3(.071,.158,.195),fresnel*.67+.12);
+        col+=vec3(.20,.29,.34)*glint*.7+vec3(.23,.36,.38)*foam*(.08+wake*.72);
+        float haze=1.-exp(-length(cameraPosition-vPos)*.008);
+        gl_FragColor=vec4(mix(col,vec3(.088,.143,.194),haze),1.);
       }`,
     });
-    const sea = new T.Mesh(new T.PlaneGeometry(1000, 1000, 155, 155), this.sea);
+    const sea = new T.Mesh(new T.PlaneGeometry(1000, 1000, 64, 64), this.sea);
     sea.rotation.x = -Math.PI / 2;
     sea.position.y = -7.4;
     this.scene.add(sea);
     const moon = new T.Mesh(new T.SphereGeometry(7, 24, 16), new T.MeshBasicMaterial({ color: '#c6dce0', fog: false }));
     moon.position.set(-180, 69, -225);
-    this.scene.add(moon);
+    const halo = new T.Sprite(new T.SpriteMaterial({ map: this.glow, color: '#94bac8', transparent: true,
+      opacity: .48, depthWrite: false, fog: false, blending: T.AdditiveBlending }));
+    halo.position.copy(moon.position);
+    halo.scale.setScalar(63);
+    this.scene.add(moon, halo);
     const random = (i: number) => (Math.sin(i * 912.31 + 19) * 43758.5453 % 1 + 1) % 1;
     const stars = new Float32Array(900);
     for (let i = 0; i < 300; i++) {
@@ -153,8 +171,8 @@ export class World {
     }
     this.batches.clear();
   }
-  box(x: number, y: number, z: number, w: number, h: number, l: number, tint: string, glow = 0, rotation = 0) {
-    const mat = material(tint, glow);
+  box(x: number, y: number, z: number, w: number, h: number, l: number, tint: string, glow = 0, rotation = 0, surface?: T.Material) {
+    const mat = surface ?? material(tint, glow);
     const g = meshBox.clone().scale(w, h, l).rotateY(rotation).translate(x, y, z);
     const batch = this.batches.get(mat) ?? [];
     batch.push(g);
@@ -175,10 +193,13 @@ export class World {
   }
   deckLight(x: number, y: number, z: number, hue = colors.amber, strength = 13, alarm = false) {
     this.box(x, y, z, .44, .13, .2, hue, 2.8);
-    const light = new T.PointLight(hue, strength, 11, 2);
-    light.position.set(x, y - .16, z);
-    (alarm ? this.beacons : this.lamps).push(light);
-    this.scene.add(light);
+    const position = new T.Vector3(x, y - .16, z);
+    const glow = new T.Sprite(new T.SpriteMaterial({ map: this.glow, color: hue, transparent: true,
+      opacity: .5, depthWrite: false, blending: T.AdditiveBlending }));
+    glow.position.copy(position);
+    glow.scale.setScalar(alarm ? 2.65 : 1.9);
+    this.fixtures.push({ position, color: new T.Color(hue), intensity: strength, alarm, glow, score: 0 });
+    this.scene.add(glow);
   }
   rail(x: number, y: number, z: number, length: number, alongZ = true) {
     for (const level of [.48, 1.04]) this.box(x, y + level, z, alongZ ? .06 : length, .064, alongZ ? length : .06, colors.rail);
@@ -369,7 +390,12 @@ export class World {
   }
   container(x: number, z: number, width: number, length: number, color: string, top = false) {
     const h = 2.69, y = top ? 2.7 : 0;
-    this.box(x, y + h / 2, z, width, h, length, color);
+    let skin = this.containerSkins.get(color);
+    if (!skin) {
+      skin = new T.MeshStandardMaterial({ color, map: this.containerMap, roughness: .68, metalness: .19 });
+      this.containerSkins.set(color, skin);
+    }
+    this.box(x, y + h / 2, z, width, h, length, color, 0, 0, skin);
     if (!top) this.solids.push({ x, z, w: width, l: length, deck: 0, y: h / 2, h, active: true });
     else this.solids.push({ x, z, w: width, l: length, deck: 0, y: y + h / 2, h, active: true });
     const rib = new T.Color(color).multiplyScalar(.70).getHexString();
@@ -477,16 +503,37 @@ export class World {
     this.spray.position.x = Math.sin(time * .75) * 1.6;
     this.spray.position.y = Math.sin(time * 1.2) * .29;
     this.spray.visible = quality !== 'Low' && eye.y > -1.6;
-    this.sunlight.castShadow = quality === 'High' && eye.y > -2;
+    this.sunlight.castShadow = quality === 'High';
     for (const { light, beam, phase } of this.sweep) {
       light.visible = quality !== 'Low';
       beam.visible = quality !== 'Low' && eye.y > -1;
       const angle = phase + Math.sin(time * (.23 + tier * .043) + phase) * 1.05;
-      light.target.position.copy(light.position).add(new T.Vector3(Math.sin(angle) * 25, -light.position.y, -Math.cos(angle) * 25));
-      beam.quaternion.setFromUnitVectors(new T.Vector3(0, -1, 0), light.target.position.clone().sub(light.position).normalize());
+      this.beamDirection.set(Math.sin(angle) * 25, -light.position.y, -Math.cos(angle) * 25);
+      light.target.position.copy(light.position).add(this.beamDirection);
+      beam.quaternion.setFromUnitVectors(this.beamAxis, this.beamDirection.normalize());
     }
-    for (const lamp of this.lamps) lamp.visible = lamp.position.distanceToSquared(eye) < (quality === 'Low' ? 112 : 475);
-    for (const beacon of this.beacons) beacon.visible = beacon.position.distanceToSquared(eye) < 550 && (tier < 2 || Math.sin(time * (2 + tier) + beacon.position.x) > -.32);
+    // A fixed light count per preset keeps camera movement from creating new shader variants.
+    const low = quality === 'Low';
+    const limit = low ? 3 : this.lamps.length;
+    for (const fixture of this.fixtures) {
+      const d = fixture.position.distanceToSquared(eye);
+      const sameInterior = (eye.y < -1.8) === (fixture.position.y < -.4);
+      const pulse = fixture.alarm && tier >= 2 ? .55 + .45 * Math.sin(time * (2 + tier) + fixture.position.x) : 1;
+      fixture.score = sameInterior ? fixture.intensity / (20 + d) : -1;
+      fixture.glow.visible = !low && sameInterior && d < 300;
+      fixture.glow.material.opacity = (.2 + pulse * .65) * (1 - T.MathUtils.smoothstep(d, 160, 300));
+    }
+    this.fixtures.sort((a, b) => b.score - a.score);
+    for (let i = 0; i < this.lamps.length; i++) {
+      const light = this.lamps[i], fixture = this.fixtures[i];
+      light.visible = i < limit;
+      if (!light.visible) continue;
+      light.position.copy(fixture.position);
+      light.color.copy(fixture.color);
+      const d = fixture.position.distanceToSquared(eye);
+      light.intensity = fixture.score < 0 ? 0 : fixture.intensity * (1 - T.MathUtils.smoothstep(d, 130, 570));
+      if (fixture.alarm && tier >= 2) light.intensity *= .55 + .45 * Math.sin(time * (2 + tier) + fixture.position.x);
+    }
     for (const door of this.doors.values()) door.group.position.y = T.MathUtils.damp(door.group.position.y, door.base + (door.open ? 3.2 : 0), 8, dt);
   }
   clear(x: number, z: number, deck: Deck, radius = .3, y: number = heights[deck]) {
