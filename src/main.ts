@@ -1,0 +1,1000 @@
+import '@fontsource/barlow/latin-400.css';
+import '@fontsource/barlow/latin-600.css';
+import '@fontsource/barlow/latin-700.css';
+import '@fontsource/barlow-condensed/latin-600.css';
+import '@fontsource/barlow-condensed/latin-700.css';
+import '@fontsource/barlow-condensed/latin-800.css';
+import '@fontsource/ibm-plex-mono/latin-400.css';
+import '@fontsource/ibm-plex-mono/latin-500.css';
+import '@fontsource/ibm-plex-mono/latin-600.css';
+import './style.css';
+import * as T from 'three';
+import { World, mesh, ramps, bounds } from './world';
+import { Figure, Guard, guardDefinitions, helicopter, weaponModel } from './actors';
+import { Sound } from './sound';
+import { difficulties, fresh, heights, missions, deckNames, read, saveKey, settingsDefaults, settingsKey, states, weapons, write, type Deck, type Difficulty, type Save, type Settings, type WeaponId } from './data';
+import { paintMap, region, snapshot, type Point, type Signal } from './intel';
+import { hostage, prop, type Item } from './mission';
+import { updateGuards, type Noise } from './stealth';
+import * as ui from './ui';
+
+const { byId, overlay } = ui;
+type Mode = 'menu' | 'settings' | 'controls' | 'play' | 'pause' | 'map' | 'log' | 'puzzle' | 'failure' | 'results' | 'insertion' | 'extraction';
+const inputMovement = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'];
+const hud = byId('hud');
+const limit = T.MathUtils.clamp;
+const up = new T.Vector3(0, 1, 0);
+const cameraNames = ['THIRD PERSON', 'FIRST PERSON', 'WEAPON SIGHTS', 'SNIPER SCOPE'];
+
+export class Game {
+  renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  world = new World();
+  settings: Settings = { ...settingsDefaults, ...read<Settings>(settingsKey) };
+  checkpoint = read<Save>(saveKey);
+  save = fresh(this.settings.difficulty);
+  audio = new Sound();
+  camera = new T.PerspectiveCamera(67, 1, .06, 620);
+  view = new T.Scene();
+  viewCamera = new T.PerspectiveCamera(53, 1, .027, 5);
+  spy = new Figure('spy');
+  helo = helicopter();
+  guardList: Guard[] = [];
+  items: Item[] = [];
+  hostages: { flag: string; figure: Figure }[] = [];
+  effects: { object: T.Object3D; expires: number }[] = [];
+  noise: Noise[] = [];
+  keys = new Set<string>();
+  markers = document.createElement('div');
+  mode: Mode = 'menu';
+  returnMode: Mode = 'menu';
+  mapDeck: Deck = 0;
+  signals: Signal[] = [];
+  nextSignal = 0;
+  nextMap = 0;
+  hudAt = 0;
+  lastFrame = 0;
+  clock = 0;
+  activeClock = 0;
+  cinematicStart = 0;
+  footAt = 0;
+  hitFlash = 0;
+  damageFlash = 0;
+  radioUntil = 0;
+  toastUntil = 0;
+  chapterUntil = 0;
+  lastChatter = 0;
+  lastFire = -100;
+  lastMelee = -100;
+  reloadAt = 0;
+  emptyAt = 0;
+  speed = 0;
+  crouch = false;
+  aiming = false;
+  firing = false;
+  pitch = -.055;
+  perspective = 0;
+  recoil = 0;
+  reference: number[] = [];
+  puzzleProgress = 0;
+  puzzleError = false;
+  puzzleReset = 0;
+  catwalk = false;
+  currentRamp = -1;
+  eye = new T.Vector3();
+  forward = new T.Vector3(0, 0, -1);
+  private ground = 0;
+  private viewWeapon = new T.Group();
+  private mounted = new Map<WeaponId, T.Group>();
+  private interaction?: Item;
+  private hasLock = false;
+  private needsRender = true;
+  get flags() { return this.save.flags; }
+  get tier() { return Math.min(4, Math.floor(this.save.danger / 20)); }
+  get difficulty() { return difficulties[this.save.difficulty] ?? difficulties.Agent; }
+  get equipped() { return this.save.slots[this.save.selected] ?? 'hush'; }
+  get playing() { return this.mode === 'play'; }
+  get timing() { return this.save.mission === 4 && !this.flags.includes('disarmed'); }
+  constructor() {
+    const renderer = this.renderer;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = T.PCFSoftShadowMap;
+    renderer.toneMapping = T.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.25;
+    renderer.autoClear = false;
+    renderer.domElement.tabIndex = 0;
+    renderer.domElement.setAttribute('aria-label', 'Dead Freight game view');
+    byId('game').append(renderer.domElement);
+    this.world.scene.add(this.spy.root, this.helo.root);
+    this.view.add(this.viewWeapon, new T.HemisphereLight('#e4eff6', '#596a72', 2.6));
+    this.markers.className = 'world-marker';
+    this.markers.hidden = true;
+    hud.append(this.markers);
+    byId('slots').className = 'slots';
+    this.helo.root.visible = false;
+    this.resize();
+    this.controls();
+    this.showMenu();
+    requestAnimationFrame(this.frame);
+  }
+  resize = () => {
+    const quality = this.settings.quality;
+    const dpr = Math.min(devicePixelRatio, quality === 'Low' ? .78 : quality === 'High' ? 1.65 : 1.12);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(innerWidth, innerHeight);
+    this.camera.aspect = this.viewCamera.aspect = innerWidth / innerHeight;
+    this.camera.updateProjectionMatrix();
+    this.viewCamera.updateProjectionMatrix();
+    this.needsRender = true;
+  };
+  controls() {
+    addEventListener('resize', this.resize);
+    addEventListener('blur', () => { this.keys.clear(); this.firing = this.aiming = false; if (this.playing) this.pause(); });
+    this.renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+    this.renderer.domElement.addEventListener('mousedown', e => {
+      if (!this.playing) return;
+      if (document.pointerLockElement !== this.renderer.domElement) {
+        this.lock();
+        return;
+      }
+      if (e.button === 0) { this.firing = true; this.fire(); }
+      if (e.button === 2) this.aiming = true;
+    });
+    addEventListener('mouseup', e => {
+      if (e.button === 0) this.firing = false;
+      if (e.button === 2) this.aiming = false;
+    });
+    document.addEventListener('pointerlockchange', () => {
+      const locked = document.pointerLockElement === this.renderer.domElement;
+      if (!locked && this.hasLock && this.playing) this.pause();
+      this.hasLock = locked;
+    });
+    addEventListener('mousemove', e => {
+      if (!this.playing || document.pointerLockElement !== this.renderer.domElement) return;
+      const scale = this.settings.sensitivity * (this.perspective === 3 ? .00062 : this.perspective === 2 ? .00155 : .0022) * (this.aiming ? .67 : 1);
+      this.save.yaw -= e.movementX * scale;
+      this.pitch = limit(this.pitch - e.movementY * scale, -1.41, 1.34);
+    });
+    addEventListener('keydown', e => {
+      if (this.playing || this.mode === 'puzzle' || this.mode === 'insertion') {
+        if (inputMovement.includes(e.code) || ['Space','Tab','KeyM','KeyE','KeyF','KeyR','Escape'].includes(e.code)) e.preventDefault();
+      }
+      this.keys.add(e.code);
+      if (e.repeat) return;
+      if (this.mode === 'insertion' && (e.code === 'Space' || e.code === 'Escape')) { this.beginPlay(); return; }
+      if (this.mode === 'map' && (e.code === 'KeyM' || e.code === 'Escape')) { this.resume(); return; }
+      if (this.mode === 'log' && (e.code === 'Tab' || e.code === 'Escape')) { e.preventDefault(); this.resume(); return; }
+      if (this.mode === 'puzzle') {
+        if (e.code === 'Escape') this.resume();
+        const number = /^Digit([1-4])$/.exec(e.code);
+        if (number) this.glyph(Number(number[1]) - 1);
+        return;
+      }
+      if (!this.playing) {
+        if (e.code === 'Escape' && this.mode === 'pause') this.resume();
+        else if (e.code === 'Escape' && (this.mode === 'settings' || this.mode === 'controls')) this.back();
+        return;
+      }
+      switch (e.code) {
+        case 'Space': this.perspective = (this.perspective + 1) % (this.equipped === 'scope' ? 4 : 3); break;
+        case 'KeyE': this.interaction?.act(); break;
+        case 'KeyF': this.melee(); break;
+        case 'KeyR': this.reload(); break;
+        case 'KeyM': this.showMap(this.save.deck); break;
+        case 'Tab': {
+          this.pauseFor('log');
+          const [objective, hint] = this.objective();
+          ui.logScreen(this.save, objective, hint);
+          break;
+        }
+        case 'Escape': this.pause(); break;
+        default: {
+          const number = /^Digit([1-4])$/.exec(e.code);
+          if (number) this.select(Number(number[1]) - 1);
+        }
+      }
+    });
+    addEventListener('keyup', e => this.keys.delete(e.code));
+    overlay.addEventListener('click', e => {
+      const button = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
+      if (!button || button.disabled) return;
+      switch (button.dataset.action) {
+        case 'new': this.newOperation(); break;
+        case 'continue':
+          if (this.checkpoint?.complete) { this.load(this.checkpoint); this.mode = 'results'; ui.results(this.save); }
+          else if (this.checkpoint) { this.load(this.checkpoint); this.resume(); }
+          break;
+        case 'restart': if (this.checkpoint) { this.load(this.checkpoint); this.resume(); } break;
+        case 'menu': this.showMenu(); break;
+        case 'back': this.back(); break;
+        case 'resume': this.resume(); break;
+        case 'controls': this.returnMode = this.mode; this.mode = 'controls'; ui.controlsScreen(); break;
+        case 'settings': this.returnMode = this.mode; this.mode = 'settings'; ui.settingsScreen(this.settings); break;
+        case 'audio': this.audio.start(this.settings.volume); this.audio.active(!this.audio.audioEnabled, this.settings.volume); this.showMenu(); break;
+        case 'deck': this.showMap(Number(button.dataset.deck) as Deck); break;
+        case 'glyph': this.glyph(Number(button.dataset.glyph)); break;
+      }
+    });
+    overlay.addEventListener('input', e => {
+      const element = e.target as HTMLInputElement, setting = element.dataset.setting;
+      if (setting === 'quality') { this.settings.quality = element.value; this.resize(); }
+      if (setting === 'sensitivity') { this.settings.sensitivity = Number(element.value); byId('sensOut').textContent = this.settings.sensitivity.toFixed(2); }
+      if (setting === 'volume') {
+        this.settings.volume = Number(element.value);
+        this.audio.volume(this.settings.volume);
+        byId('volumeOut').textContent = Math.round(this.settings.volume * 100) + '%';
+      }
+      if (setting === 'difficulty') this.settings.difficulty = element.value as Difficulty;
+      write(settingsKey, this.settings);
+    });
+  }
+  lock() {
+    try {
+      this.renderer.domElement.focus({ preventScroll: true });
+      const result = this.renderer.domElement.requestPointerLock();
+      if (result) void result.catch(() => { if (this.playing) this.toast('Click the game view to capture the mouse.'); });
+    } catch { if (this.playing) this.toast('Click the game view to capture the mouse.'); }
+  }
+  showMenu() {
+    this.pauseFor('menu');
+    this.audio.volume(0);
+    ui.menu(this.checkpoint, this.settings, this.audio.audioEnabled);
+  }
+  back() {
+    if (this.returnMode === 'pause') this.pause();
+    else this.showMenu();
+  }
+  pauseFor(mode: Mode) {
+    this.mode = mode;
+    this.keys.clear();
+    this.firing = this.aiming = false;
+    if (document.pointerLockElement) document.exitPointerLock();
+    hud.hidden = !['puzzle'].includes(mode);
+  }
+  pause() {
+    this.pauseFor('pause');
+    ui.pauseScreen(this.save);
+  }
+  showMap(deck: Deck) {
+    this.pauseFor('map');
+    this.mapDeck = deck;
+    ui.mapScreen(deck);
+    this.drawMap(true);
+    const notes = [];
+    if (this.flags.includes('radio')) notes.push('Intercept tracking active');
+    if (this.flags.includes('crew')) notes.push('Crew rescued · bridge access cleared');
+    if (this.flags.includes('manifest')) notes.push('Manifest · Bay 06');
+    if (this.flags.includes('seal')) notes.push('Seal record · CR–07');
+    byId('mapIntel').textContent = notes.join('  /  ') || 'Explore the ship to reveal its layout.';
+  }
+  resume() {
+    this.audio.start(this.settings.volume);
+    this.beginPlay();
+    this.lock();
+  }
+  beginPlay() {
+    this.mode = 'play';
+    this.helo.root.visible = false;
+    overlay.className = '';
+    overlay.replaceChildren();
+    hud.hidden = false;
+    this.needsRender = true;
+    this.updateCamera(.18, true);
+  }
+  newOperation() {
+    this.load(fresh(this.settings.difficulty));
+    this.persist();
+    this.mode = 'insertion';
+    hud.hidden = true;
+    this.cinematicStart = this.clock;
+    this.helo.root.visible = true;
+    this.audio.start(this.settings.volume);
+    this.audio.texture(1.25, 270, .43);
+    overlay.className = '';
+    overlay.innerHTML = '<div class="cinematic-title"><span>MV BLACKWATER / NORTH ATLANTIC</span>STERN INSERTION</div>';
+    this.lock();
+  }
+  load(record: Save) {
+    this.save = structuredClone(record);
+    this.pitch = -.055;
+    this.perspective = this.recoil = this.reloadAt = this.damageFlash = this.activeClock = 0;
+    this.lastFire = this.lastMelee = -100;
+    this.footAt = this.lastChatter = this.nextMap = this.nextSignal = this.hudAt = 0;
+    this.radioUntil = this.toastUntil = this.chapterUntil = 0;
+    byId('chapter').hidden = true;
+    this.currentRamp = -1;
+    this.catwalk = false;
+    this.noise = [];
+    this.signals = [];
+    this.interaction = undefined;
+    for (const guard of this.guardList) guard.figure.root.removeFromParent();
+    for (const item of this.items) item.model?.removeFromParent();
+    for (const { figure } of this.hostages) figure.root.removeFromParent();
+    for (const effect of this.effects) this.removeEffect(effect.object);
+    this.effects = [];
+    this.items = [];
+    this.hostages = [];
+    this.guardList = guardDefinitions.map((def, i) => {
+      const guard = new Guard(def, this.save.seed, i);
+      guard.dead = this.save.dead.includes(def.id);
+      const corpse = this.save.drops.find(d => d[0] === def.id);
+      if (corpse) guard.position.set(corpse[1], heights[corpse[3]], corpse[2]);
+      guard.figure.root.visible = guard.dead ? Boolean(corpse) : (def.tier ?? 0) <= this.tier;
+      guard.active = guard.figure.root.visible && !guard.dead;
+      guard.figure.animate(0, 0, false, false, 0, 0, guard.dead);
+      this.world.scene.add(guard.figure.root);
+      return guard;
+    });
+    this.prepareItems();
+    for (const [id, x, z, deck] of this.save.drops) this.drop(id, x, z, deck);
+    for (const [id, door] of this.world.doors) {
+      door.open = this.flags.includes(id);
+      door.solid.active = !door.open;
+      door.group.position.y = door.base + (door.open ? 3.2 : 0);
+    }
+    this.ground = heights[this.save.deck];
+    this.spy.root.position.set(this.save.x, this.ground, this.save.z);
+    this.reference = Array.from({ length: 6 }, (_, i) => Math.floor(Math.abs(Math.sin(this.save.seed * .00002 + i * 12.9898) * 7853.276) % 4));
+    this.mount();
+  }
+  persist() {
+    this.checkpoint = structuredClone(this.save);
+    if (this.currentRamp >= 0 || this.catwalk) {
+      const [x, z, deck] = missions[this.save.mission].checkpoint;
+      Object.assign(this.checkpoint, { x, z, deck, yaw: 0 });
+    }
+    write(saveKey, this.checkpoint);
+  }
+  addFlag(id: string) { if (!this.flags.includes(id)) this.flags.push(id); }
+  open(id: string) {
+    const door = this.world.doors.get(id);
+    if (!door || door.open) return;
+    this.addFlag(id);
+    door.open = true;
+    door.solid.active = false;
+    this.audio.texture(.55, 715, .28, door.group.position);
+    this.emitNoise(door.group.position, door.solid.deck, 5, 'door');
+  }
+  advance(next: number) {
+    if (next <= this.save.mission) return;
+    const finished = missions[this.save.mission].name;
+    this.save.mission = next;
+    this.persist();
+    const chapter = byId('chapter');
+    chapter.innerHTML = '<span>CHECKPOINT SECURED</span><strong>' + finished + ' Complete</strong><small>Next · ' + missions[next].name + '</small>';
+    chapter.hidden = false;
+    this.chapterUntil = this.activeClock + 3.6;
+    this.audio.tone(320, 560, .25, .12);
+  }
+  item(item: Item) { this.items.push(item); }
+  prepareItems() {
+    const I = (id: string, text: string, x: number, z: number, deck: Deck, act: () => void, condition = () => true, model?: T.Object3D, range?: number) =>
+      this.item({ id, text, x, z, deck, act, available: () => !this.flags.includes(id) && condition(), model, range });
+    I('crewAccess', 'Open crew access', -10.65, 30.5, 0, () => {
+      this.open('crewAccess');
+      this.persist();
+      this.toast('Crew access unlocked');
+    }, () => this.flags.includes('radio'));
+    I('bridgeAccess', 'Open bridge access', 9.95, 22.35, 0, () => {
+      this.open('bridgeAccess');
+      this.persist();
+    }, () => this.flags.includes('crew'));
+    I('brig', 'Unlock holding room', 0, 11.1, 1, () => {
+      this.open('brig');
+      if (!this.flags.includes('card')) this.addDanger(2);
+      this.toast(this.flags.includes('card') ? 'Access card accepted' : 'Emergency release opened');
+    });
+    I('cargoGate', 'Open cargo deck', 9.3, 2.7, 0, () => {
+      this.open('cargoGate');
+      this.persist();
+    }, () => this.flags.includes('captain'));
+    I('restricted', 'Open restricted gate', 7.53, -42.2, 0, () => {
+      this.open('restricted');
+      this.addDanger(6);
+      this.comms('Forward gate has been opened. Check Bay 06.');
+      this.persist();
+    }, () => this.save.mission === 4);
+    const collect = (id: string, text: string, x: number, z: number, deck: Deck, type: string, lift: number, act: () => void, condition?: () => boolean) =>
+      I(id, text, x, z, deck, () => { this.addFlag(id); act(); }, condition, prop(this.world, x, z, deck, type, lift));
+    collect('food', 'Eat galley rations', -5.82, 25.37, 1, 'food', 1.08, () => this.heal(30, 'Galley rations'), () => this.save.health < 100);
+    collect('medkit', 'Use medical kit', 5.2, 18.2, 1, 'medical', .61, () => this.heal(42, 'Medical kit'), () => this.save.health < 100);
+    collect('bowmed', 'Use emergency medical kit', 10.8, -39.1, 0, 'medical', .12, () => this.heal(33, 'Emergency kit'), () => this.save.health < 100);
+    collect('diagram', 'Read ship diagrams', 5.12, 23.17, 1, 'intel', .63, () => this.getIntel('Deck plans added to ship map', true));
+    collect('card', 'Take security access card', -4.7, 25.33, 1, 'intel', 1.02, () => this.getIntel('Security access card acquired', true));
+    collect('engineLog', 'Read engine-room log', 5.7, 6.76, 1, 'intel', 1.63, () => this.getIntel('Engine logs link the boarding party to Bay 06', true));
+    collect('manifest', 'Read cargo manifest', 5.65, -14, 0, 'cargo', .20, () => {
+      this.getIntel('Manifest isolates Bay 06');
+      this.comms('Manifest check: irregular transfer to Bay 06.');
+      this.cargoCheck();
+    }, () => this.save.mission >= 3);
+    collect('seal', 'Inspect seal records', -10.76, -27.8, 0, 'cargo', .20, () => {
+      this.getIntel('Seal record identifies container CR–07');
+      this.cargoCheck();
+    }, () => this.save.mission >= 3);
+    collect('overwatch', 'Record container serials', -9.75, -26.8, 0, 'intel', 3.32,
+      () => this.getIntel('Overhead survey recorded', true), () => this.catwalk);
+    I('ladderUsed', 'Climb cargo ladder', -9.75, -22.1, 0, () => {
+      this.catwalk = true;
+      this.save.x = -9.75;
+      this.save.z = -23.12;
+      this.ground = 3.17;
+    }, () => !this.catwalk);
+    I('ladderDown', 'Descend cargo ladder', -9.75, -23.19, 0, () => {
+      this.catwalk = false;
+      this.save.x = -9.75;
+      this.save.z = -22.15;
+      this.ground = 0;
+    }, () => this.catwalk);
+    const people = [
+      { id: 'crew', name: 'Release detained engineer', x: .3, z: 8.5, deck: 1 as const, line: 'ENGINEER: They took the captain upstairs. Use the starboard stair.' },
+      { id: 'crew2', name: 'Release deckhand', x: 5.7, z: 25.3, deck: 1 as const, line: 'DECKHAND: Check the bunk by the aft wall. I hid the deck plans there.' },
+      { id: 'captain', name: 'Rescue Captain Vale', x: -4.5, z: 10.5, deck: 2 as const, line: 'VALE: Take my credentials. The manifest and seal records will isolate the container.' },
+    ];
+    for (const person of people) {
+      const figure = hostage(this.world, person.x, person.z, person.deck, person.id === 'captain');
+      this.hostages.push({ flag: person.id, figure });
+      I(person.id, person.name, person.x, person.z, person.deck, () => {
+        this.addFlag(person.id);
+        this.save.stats.rescues++;
+        this.comms(person.line, true);
+        if (person.id === 'crew') this.advance(2);
+        if (person.id === 'crew2') { this.save.stats.optional++; this.toast('Deckhand rescued'); }
+        if (person.id === 'captain') { this.addDanger(7); this.advance(3); }
+      }, () => person.id === 'crew' ? this.flags.includes('brig') : person.id === 'captain' ? this.save.mission === 2 : this.save.mission >= 1);
+    }
+    const device = prop(this.world, 7.31, -51.23, 0, 'signal', .11);
+    this.item({ id: 'device', text: 'Access signal interlock', x: 7.31, z: -51.23, deck: 0, model: device,
+      available: () => this.save.mission === 4 && !this.flags.includes('disarmed'), act: () => {
+        this.puzzleProgress = 0;
+        this.puzzleError = false;
+        this.pauseFor('puzzle');
+        this.showPuzzle();
+      } });
+    I('extracted', 'Signal extraction', .4, -58.2, 0, () => this.extract(), () => this.flags.includes('disarmed'), prop(this.world, .4, -58.2, 0, 'beacon'), 2.25);
+  }
+  cargoCheck() {
+    if (this.flags.includes('seal') && this.flags.includes('manifest') && this.save.mission === 3) {
+      this.addDanger(5);
+      this.advance(4);
+    }
+  }
+  getIntel(text: string, optional = false) {
+    this.save.stats.intel++;
+    if (optional) this.save.stats.optional++;
+    this.toast(text);
+    this.audio.tone(435, 605, .15, .088);
+  }
+  heal(amount: number, label: string) {
+    this.save.health = Math.min(100, this.save.health + amount);
+    this.save.stats.optional++;
+    this.toast(label + ' used');
+    this.audio.tone(220, 390, .2, .11);
+  }
+  drop(id: string, x: number, z: number, deck: Deck) {
+    const def = guardDefinitions.find(guard => guard.id === id);
+    if (!def) return;
+    if (id === 'stern') {
+      const model = prop(this.world, x, z - .15, deck, 'radio');
+      this.item({ id: 'radio', text: 'Collect patrol radio', x, z, deck, model,
+        available: () => !this.flags.includes('radio'), act: () => {
+          this.addFlag('radio');
+          this.comms('Has anyone seen the rear deck patrol? Check the crew access.', true);
+          this.advance(1);
+        } });
+    }
+    const loot = 'loot-' + id, spec = weapons[def.weapon];
+    const ax = limit(x + .57, bounds.minX + .5, bounds.maxX - .5), az = z + .22;
+    const model = prop(this.world, ax, az, deck, 'ammo');
+    this.item({ id: loot, text: 'Search patrol · ' + spec.ammo, x: ax, z: az, deck, model, available: () => !this.flags.includes(loot), act: () => {
+      this.addFlag(loot);
+      const amount = def.weapon === 'sidearm' ? 6 : def.weapon === 'scope' ? 4 : 9;
+      this.save.reserve[spec.ammo] += amount;
+      const baton = def.melee && !this.flags.includes('baton');
+      if (baton) {
+        this.addFlag('baton');
+        this.save.stats.optional++;
+      }
+      let notice = 'Recovered ' + amount + ' rounds · ' + spec.ammo;
+      if (this.save.mags[def.weapon] === undefined) {
+        const slot = { hush: 0, sidearm: 0, smg: 1, rifle: 2, scope: 3 }[def.weapon];
+        this.save.mags[def.weapon] = 0;
+        if (slot !== 0) this.save.slots[slot] = def.weapon;
+        notice = spec.name + ' recovered · Slot ' + (slot + 1) + (slot === 0 ? ' · Press 1 again to switch pistols' : ' · Reload to use');
+      }
+      this.toast(notice + (baton ? ' · Baton recovered' : ''));
+    } });
+  }
+  objective(): [string, string, Point | undefined] {
+    const m = this.save.mission;
+    if (m === 0) {
+      const stern = this.guardList[0], drop = this.save.drops.find(d => d[0] === 'stern');
+      return [missions[0].objective, drop ? 'Collect the radio from the neutralised patrol.' : missions[0].hint,
+        stern ? { x: drop?.[1] ?? stern.position.x, z: drop?.[2] ?? stern.position.z, deck: 0 } : undefined];
+    }
+    if (m === 1 && this.save.deck === 0) return ['Enter the crew deck', missions[1].hint, { x: -10.65, z: 30.5, deck: 0 }];
+    if (m === 1) return [missions[1].objective, 'Reach the holding room past the galley.', { x: 0, z: this.flags.includes('brig') ? 8.5 : 11.1, deck: 1 }];
+    if (m === 2 && this.save.deck === 1) return ['Return to the weather deck', 'Follow the port corridor to the stern stair.', { x: -10.65, z: 23.2, deck: 1 }];
+    if (m === 2 && this.save.deck === 0) return ['Reach the bridge', missions[2].hint, { x: 9.95, z: 22.35, deck: 0 }];
+    if (m === 2) return [missions[2].objective, 'Captain Vale is held inside the wheelhouse.', { x: -4.5, z: 10.5, deck: 2 }];
+    if (m === 3 && this.save.deck === 2) return ['Reach the container deck', 'Descend the starboard stair to the cargo gate.', { x: 9.95, z: 9.6, deck: 2 }];
+    if (m === 3 && !this.flags.includes('cargoGate')) return ['Open the container deck', 'Use the captain’s credentials at the starboard gate.', { x: 9.3, z: 2.7, deck: 0 }];
+    if (m === 3) return [missions[3].objective, this.flags.includes('manifest') ? 'Find the seal record on the port side.' : 'Find the manifest in the middle starboard aisle.',
+      this.flags.includes('manifest') ? { x: -9.77, z: -27.8, deck: 0 } : { x: 5.65, z: -14, deck: 0 }];
+    if (this.flags.includes('disarmed')) return ['Reach extraction', 'Follow the bow lights and activate the beacon.', { x: .4, z: -58.2, deck: 0 }];
+    return [missions[4].objective, missions[4].hint, this.flags.includes('restricted') ? { x: 7.31, z: -51.23, deck: 0 } : { x: 7.53, z: -42.2, deck: 0 }];
+  }
+  toast(text: string, seconds = 3) { byId('toast').textContent = text; this.toastUntil = this.activeClock + seconds; }
+  comms(text: string, force = false) {
+    if (!this.flags.includes('radio') && !force) return;
+    const node = byId('radio');
+    node.querySelector('span')!.textContent = text;
+    node.hidden = false;
+    this.radioUntil = this.activeClock + 6.1;
+    this.lastChatter = this.activeClock;
+    this.audio.radio();
+  }
+  addDanger(amount: number) {
+    const before = this.tier;
+    this.save.danger = limit(this.save.danger + amount, 0, 100);
+    if (before !== this.tier) {
+      this.toast(states[this.tier] + ' · Security response escalated');
+      const notices = ['','All stations, report anything unusual.','Patrols, sweep adjacent compartments.','All units, security alert. Hold the access points.','Lockdown. Forward response team, move in.'];
+      this.comms(notices[this.tier]);
+    }
+  }
+  showPuzzle() { ui.puzzleScreen(this.reference, this.puzzleProgress, this.save.time, this.puzzleError); }
+  glyph(glyph: number) {
+    if (this.mode !== 'puzzle') return;
+    if (glyph === this.reference[this.puzzleProgress]) {
+      this.puzzleProgress++;
+      this.puzzleError = false;
+      this.audio.tone(405 + this.puzzleProgress * 69, 540 + this.puzzleProgress * 55, .15, .11);
+    } else {
+      this.puzzleProgress = 0;
+      this.puzzleError = true;
+      this.puzzleReset = this.activeClock + .7;
+      this.save.time -= 3;
+      this.audio.tone(210, 137, .28, .17);
+      this.emitNoise(this.spy.root.position, this.save.deck, 7, 'panel');
+    }
+    if (this.puzzleProgress === this.reference.length) {
+      this.addFlag('disarmed');
+      this.persist();
+      this.resume();
+      this.toast('Device isolated · Move to extraction', 5);
+      this.comms('CONTROL: Signal is clean. Proceed to the bow.');
+    } else this.showPuzzle();
+  }
+  extract() {
+    this.addFlag('extracted');
+    this.save.complete = true;
+    this.persist();
+    this.pauseFor('extraction');
+    this.cinematicStart = this.clock;
+    this.helo.root.visible = true;
+    this.audio.texture(1.4, 290, .42);
+    overlay.className = '';
+    overlay.innerHTML = '<div class="cinematic-title"><span>ESCORT SIGNAL RECEIVED</span>EXTRACTION</div>';
+  }
+  fail(reason: string) {
+    this.pauseFor('failure');
+    this.audio.tone(150, 54, .8, .17);
+    ui.failure(reason, this.save.stats.seconds);
+  }
+  emitNoise(position: T.Vector3, deck: Deck, radius: number, source: string) {
+    this.noise.push({ x: position.x, z: position.z, deck, radius, source, until: this.activeClock + .36 });
+  }
+  select(index: number) {
+    if (!this.save.slots[index]) return;
+    if (index === 0 && this.save.selected === 0 && this.save.mags.sidearm !== undefined)
+      this.save.slots[0] = this.save.slots[0] === 'hush' ? 'sidearm' : 'hush';
+    this.save.selected = index;
+    this.reloadAt = 0;
+    if (this.perspective === 3 && this.equipped !== 'scope') this.perspective = 2;
+    this.mount();
+    this.audio.texture(.12, 1300, .14);
+  }
+  mount() {
+    this.viewWeapon.clear();
+    let model = this.mounted.get(this.equipped);
+    if (!model) {
+      model = weaponModel(this.equipped);
+      this.mounted.set(this.equipped, model);
+    }
+    this.viewWeapon.add(model);
+    this.spy.equip(this.equipped);
+  }
+  reload() {
+    const spec = weapons[this.equipped], mag = this.save.mags[this.equipped] ?? 0;
+    if (this.reloadAt > 0 || mag >= spec.cap) return;
+    if (!this.save.reserve[spec.ammo]) { this.toast('No compatible ammunition'); return; }
+    this.reloadAt = this.activeClock + spec.reload;
+    this.audio.texture(.23, 1740, .23);
+    this.emitNoise(this.spy.root.position, this.save.deck, 1.8, 'reload');
+  }
+  fire() {
+    if (!this.playing || this.reloadAt > 0) return;
+    const id = this.equipped, spec = weapons[id];
+    if (this.activeClock < this.lastFire + spec.interval) return;
+    const mag = this.save.mags[id] ?? 0;
+    if (!mag) {
+      if (this.activeClock >= this.emptyAt) {
+        this.emptyAt = this.activeClock + .65;
+        this.audio.texture(.054, 1900, .15);
+        this.toast(this.save.reserve[spec.ammo] ? 'Magazine empty · R to reload' : 'No ammunition · Find patrol supplies');
+      }
+      return;
+    }
+    this.lastFire = this.activeClock;
+    this.save.mags[id] = mag - 1;
+    this.save.stats.shots++;
+    this.recoil = id === 'scope' ? .14 : .067 + spec.damage * .00037;
+    const spread = spec.spread * (this.aiming || this.perspective >= 2 ? .4 : 1) * (this.speed > 3.5 ? 1.6 : .63);
+    const direction = this.camera.getWorldDirection(new T.Vector3());
+    const across = direction.clone().cross(up).normalize();
+    direction.addScaledVector(across, (Math.random() - .5) * spread);
+    direction.y += (Math.random() - .5) * spread;
+    direction.normalize();
+    const ray = new T.Ray(this.camera.position, direction);
+    const end = ray.at(spec.range, new T.Vector3());
+    const blocked = this.world.obstruction(ray.origin, end);
+    let nearest = blocked * spec.range;
+    let hit: Guard | undefined, head = false;
+    for (const guard of this.guardList) {
+      if (!guard.active || guard.dead) continue;
+      for (const [height, radius] of [[1.66, .235], [1.13, .38], [.54, .31]]) {
+        const sphere = new T.Sphere(guard.position.clone().addScaledVector(up, height), radius);
+        const spot = ray.intersectSphere(sphere, new T.Vector3());
+        if (!spot) continue;
+        const distance = spot.distanceTo(ray.origin);
+        if (distance >= nearest || this.world.obstruction(this.eye, spot) < .985) continue;
+        nearest = distance;
+        hit = guard;
+        head = height > 1.5;
+      }
+    }
+    if (hit) {
+      this.save.stats.hits++;
+      this.hitFlash = this.activeClock + .17;
+      this.hurtGuard(hit, spec.damage * (head ? 1.95 : 1));
+    }
+    const origin = this.eye.clone().addScaledVector(across, .22).addScaledVector(up, -.16);
+    this.trace(origin, ray.at(nearest, new T.Vector3()), id === 'hush' ? '#acd3d2' : '#ffd195', .065);
+    this.audio.gun(origin, id === 'hush');
+    this.emitNoise(this.spy.root.position, this.save.deck, spec.noise, 'player');
+    if (id !== 'hush') this.addDanger(id === 'scope' ? 3 : 1.1);
+  }
+  melee() {
+    if (this.activeClock < this.lastMelee + .65) return;
+    this.lastMelee = this.activeClock;
+    this.audio.texture(.16, 780, .30);
+    this.emitNoise(this.spy.root.position, this.save.deck, 3.1, 'melee');
+    const yaw = this.save.yaw, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    const target = this.guardList.filter(g => {
+      if (g.dead || !g.active || g.spec.deck !== this.save.deck) return false;
+      const dx = g.position.x - this.save.x, dz = g.position.z - this.save.z;
+      const distance = Math.hypot(dx, dz);
+      return distance < 2.15 && (dx * fx + dz * fz) > distance * .28
+        && this.world.obstruction(this.eye, g.position.clone().addScaledVector(up, 1.05)) > .96;
+    }).sort((a, b) => this.spy.root.position.distanceTo(a.position) - this.spy.root.position.distanceTo(b.position))[0];
+    if (!target) return;
+    const quiet = target.awareness < .74 && target.state !== 'Engaging';
+    this.hurtGuard(target, quiet ? 100 : this.flags.includes('baton') ? 60 : 32);
+    this.hitFlash = this.activeClock + .18;
+    this.audio.tone(104, 55, .12, .18);
+  }
+  hurtGuard(guard: Guard, damage: number) {
+    guard.hp -= damage;
+    if (guard.hp > 0) {
+      guard.contact = { x: this.save.x, z: this.save.z };
+      guard.awareness = Math.max(.54, guard.awareness);
+      guard.state = 'Suspicious';
+      guard.time = 1.3;
+      return;
+    }
+    guard.dead = true;
+    guard.active = false;
+    guard.figure.animate(0, 0, false, false, 0, 0, true);
+    this.save.stats.kills++;
+    this.save.dead.push(guard.spec.id);
+    this.save.drops.push([guard.spec.id, guard.position.x, guard.position.z, guard.spec.deck]);
+    this.drop(guard.spec.id, guard.position.x, guard.position.z, guard.spec.deck);
+    this.addDanger(5.3);
+    this.emitNoise(guard.position, guard.spec.deck, 4.0, 'fall');
+    if (guard.spec.id === 'stern') this.toast('Patrol down · Recover the radio');
+  }
+  damage(amount: number) {
+    this.save.health = Math.max(0, this.save.health - amount * this.difficulty.damage);
+    this.damageFlash = 1;
+    this.audio.tone(103, 65, .16, .09);
+    if (this.save.health === 0) this.fail('Signal lost');
+  }
+  trace(from: T.Vector3, to: T.Vector3, color: string, length: number) {
+    const line = new T.Line(new T.BufferGeometry().setFromPoints([from, to]), new T.LineBasicMaterial({ color, transparent: true, opacity: .64 }));
+    this.world.scene.add(line);
+    this.effects.push({ object: line, expires: this.activeClock + length });
+    if (to.distanceTo(from) > 80) return;
+    const spark = mesh(.065, .065, .065, color, to.x, to.y, to.z, 1.8);
+    this.world.scene.add(spark);
+    this.effects.push({ object: spark, expires: this.activeClock + .09 });
+  }
+  removeEffect(object: T.Object3D) {
+    object.removeFromParent();
+    if (object instanceof T.Line) { object.geometry.dispose(); (object.material as T.Material).dispose(); }
+  }
+  canEnter(x: number, z: number) {
+    const deck = this.save.deck, ramp = ramps[this.currentRamp];
+    if (this.catwalk) return Math.abs(x + 9.75) < .68 && z < -22.77 && z > -28.2;
+    if (ramp && z > ramp.low + .05 && z < ramp.high - .05 && Math.abs(x - ramp.x) > ramp.w / 2 - .19) return false;
+    if (deck === 0 && !ramp) {
+      const port = ramps[0];
+      if (z > port.low && z < port.high - .06 && Math.abs(x - port.x) < port.w / 2 + .14) return false;
+    }
+    if (deck === 1 && !ramp && (z < 3.7 || z > 26.8)) return false;
+    if (deck === 2 && !ramp && (Math.abs(x) > (z < 9.8 ? 11.1 : 10) || z < 4.7 || z > 20.8 ||
+      (x > 8.3 && z > 9.8 && (Math.abs(x - ramps[1].x) > 1.13 || z > 11.2)))) return false;
+    return this.world.clear(x, z, deck, .29, this.ground);
+  }
+  move(dt: number) {
+    const key = this.keys;
+    this.crouch = key.has('ControlLeft') || key.has('ControlRight');
+    const sprint = !this.crouch && (key.has('ShiftLeft') || key.has('ShiftRight'));
+    const longitudinal = Number(key.has('KeyW')) - Number(key.has('KeyS'));
+    const lateral = Number(key.has('KeyD')) - Number(key.has('KeyA'));
+    const heading = this.save.yaw, dx = lateral * Math.cos(heading) - longitudinal * Math.sin(heading), dz = -lateral * Math.sin(heading) - longitudinal * Math.cos(heading);
+    const magnitude = Math.hypot(dx, dz), speed = this.crouch ? 2.05 : sprint ? 6.75 : this.aiming ? 2.65 : 4.1;
+    const rampAt = (x: number, z: number, i: number) => z > ramps[i].low - .2 && z < ramps[i].high + .25 && Math.abs(x - ramps[i].x) < ramps[i].w / 2 - .16;
+    const x0 = this.save.x, z0 = this.save.z;
+    if (magnitude > 0) {
+      const x = x0 + dx / magnitude * dt * speed;
+      const z = z0 + dz / magnitude * dt * speed;
+      if (!this.catwalk && this.currentRamp < 0) {
+        const candidate = ramps.findIndex((r, i) => {
+          const door = this.world.doors.get(i ? 'bridgeAccess' : 'crewAccess');
+          if (!door?.open || !rampAt(x, z, i)) return false;
+          return (this.save.deck === 0 && z0 >= r.high - (i === 0 ? 1.72 : .58) && z < z0)
+            || (this.save.deck === r.end && z0 <= r.low + .33 && z > z0);
+        });
+        if (candidate >= 0) this.currentRamp = candidate;
+      }
+      if (this.canEnter(x, z0)) this.save.x = x;
+      if (this.canEnter(this.save.x, z)) this.save.z = z;
+    }
+    if (!this.catwalk) {
+      const ramp = ramps[this.currentRamp];
+      if (ramp) {
+        const progress = limit((ramp.high - this.save.z) / (ramp.high - ramp.low), 0, 1);
+        this.ground = heights[ramp.end] * progress;
+        if (this.save.z > ramp.high + .02) {
+          this.currentRamp = -1;
+          this.save.deck = 0;
+        } else if (this.save.z < ramp.low - .02) {
+          this.currentRamp = -1;
+          this.save.deck = ramp.end;
+          if (ramp.end === 2 && !this.flags.includes('bridgeArrived')) { this.addFlag('bridgeArrived'); this.persist(); }
+        }
+      } else this.ground = heights[this.save.deck];
+    }
+    this.speed = Math.hypot(this.save.x - x0, this.save.z - z0) / Math.max(dt, .001);
+    this.spy.root.position.set(this.save.x, this.ground, this.save.z);
+    this.spy.root.rotation.y = heading;
+    if (this.speed > .35 && this.activeClock > this.footAt) {
+      this.footAt = this.activeClock + (sprint ? .28 : this.crouch ? .58 : .41);
+      if (!this.crouch || this.save.stats.seconds % .84 < .4) this.audio.foot(this.spy.root.position, sprint);
+      this.emitNoise(this.spy.root.position, this.save.deck, sprint ? 8.7 : this.crouch ? 1.08 : 3.35, 'foot');
+    }
+    for (const [x, z] of [[this.save.x, this.save.z], [this.save.x - 2, this.save.z], [this.save.x + 2, this.save.z], [this.save.x, this.save.z - 2], [this.save.x, this.save.z + 2]]) {
+      const cell = region(x, z, this.save.deck);
+      if (!this.save.visited.includes(cell)) this.save.visited.push(cell);
+    }
+  }
+  updateInteraction() {
+    let nearest = Infinity, choice: Item | undefined;
+    for (const item of this.items) {
+      const live = item.available();
+      if (item.model) item.model.visible = live || (['food','medkit','bowmed','device'].includes(item.id) && !this.flags.includes(item.id));
+      if (!live || item.deck !== this.save.deck) continue;
+      if (this.catwalk && !['ladderDown', 'overwatch'].includes(item.id)) continue;
+      const distance = Math.hypot(item.x - this.save.x, item.z - this.save.z);
+      if (distance > (item.range ?? 1.86)) continue;
+      const isDoor = this.world.doors.has(item.id);
+      const end = new T.Vector3(item.x, Math.max(this.ground + .85, (item.model?.position.y ?? this.ground) + .19), item.z);
+      if (!isDoor && this.world.obstruction(this.eye, end) < .65) continue;
+      const alignment = (this.forward.x * (item.x - this.save.x) + this.forward.z * (item.z - this.save.z)) / Math.max(.1, distance);
+      const cost = distance - alignment * .62 - (item.id === 'radio' ? .60 : 0);
+      if (cost < nearest) { nearest = cost; choice = item; }
+    }
+    if (choice !== this.interaction) byId('prompt').innerHTML = choice ? '<kbd>E</kbd>' + choice.text : '';
+    this.interaction = choice;
+  }
+  updateCamera(dt: number, snap = false) {
+    const yaw = this.save.yaw, pitch = this.pitch - this.recoil * .28;
+    this.forward.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+    this.eye.copy(this.spy.root.position).addScaledVector(up, this.crouch ? 1.22 : 1.65);
+    const right = new T.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+    const pos = this.eye.clone();
+    if (this.perspective === 0) {
+      const desired = this.eye.clone().addScaledVector(right, .85).addScaledVector(this.forward, this.aiming ? -2.36 : -3.45).addScaledVector(up, .38);
+      const fraction = this.world.obstruction(this.eye, desired, .17);
+      pos.lerp(desired, Math.max(.015, fraction - (fraction < 1 ? .055 : 0)));
+      pos.y = Math.max(pos.y, this.ground + .28);
+      if (this.save.deck === 1 && this.currentRamp < 0) pos.y = Math.min(pos.y, heights[1] + 2.62);
+      const smoothed = this.camera.position.clone().lerp(pos, snap ? 1 : 1 - Math.exp(-dt * 20));
+      this.camera.position.copy(this.world.obstruction(this.eye, smoothed, .14) < .98 ? pos : smoothed);
+    } else this.camera.position.copy(pos);
+    this.camera.lookAt(this.eye.clone().addScaledVector(this.forward, 38));
+    const fov = [this.aiming ? 58 : 67, this.aiming ? 57 : 67, 43, 19][this.perspective];
+    this.camera.fov = snap ? fov : T.MathUtils.damp(this.camera.fov, fov, 20, dt);
+    this.camera.updateProjectionMatrix();
+    this.spy.root.visible = this.perspective === 0;
+    const kick = this.recoil * 3;
+    const punch = Math.max(0, 1 - (this.activeClock - this.lastMelee) * 3.5);
+    this.spy.animate(this.activeClock, this.speed, this.crouch, this.aiming || this.activeClock - this.lastFire < .48, kick, punch);
+    this.spy.displayBaton(this.flags.includes('baton') && punch > .03);
+    const bob = this.speed * .0018;
+    const stance = this.perspective === 2;
+    this.viewWeapon.position.set(stance ? 0 : .23, (stance ? -.143 : -.27) + Math.sin(this.activeClock * 11) * bob - (this.reloadAt ? .24 : 0), -.35 + this.recoil * .65);
+    this.viewWeapon.rotation.set(-kick + (this.reloadAt ? -.55 : 0), stance ? 0 : -.055, stance ? 0 : Math.sin(this.activeClock * 6) * bob);
+  }
+  updateHud() {
+    const [objective, hint, point] = this.objective();
+    if (this.activeClock >= this.hudAt) {
+      this.hudAt = this.activeClock + .094;
+      byId('missionLabel').textContent = 'MISSION 0' + (this.save.mission + 1) + ' / ' + missions[this.save.mission].name.toUpperCase();
+      byId('objective').textContent = objective;
+      byId('objectiveHint').textContent = hint;
+      const health = Math.ceil(this.save.health), danger = Math.floor(this.save.danger);
+      byId('health').textContent = String(health);
+      byId('healthFill').style.width = health + '%';
+      byId('danger').textContent = danger + '%';
+      byId('dangerFill').style.width = danger + '%';
+      byId('alertState').textContent = states[this.tier].toUpperCase();
+      byId('deckLabel').textContent = deckNames[this.save.deck].toUpperCase();
+      byId('perspective').textContent = cameraNames[this.perspective];
+      const gun = this.equipped, spec = weapons[gun], mag = this.save.mags[gun] ?? 0;
+      byId('weapon').textContent = spec.name;
+      byId('ammo').innerHTML = '<b>' + String(mag).padStart(2, '0') + '</b><span>/ ' + this.save.reserve[spec.ammo] +
+        '</span><em>' + (this.reloadAt ? 'RELOADING' : mag ? spec.ammo : 'EMPTY') + '</em>';
+      byId('slots').innerHTML = this.save.slots.map((id, i) =>
+        '<span class="' + (i === this.save.selected ? 'selected' : id ? '' : 'empty') + '" title="' + (id ? weapons[id].type : 'Empty slot') + '">' + (i + 1) + '</span>').join('');
+      const awareness = this.guardList.reduce((amount, g) => g.active && !g.dead && g.spec.deck === this.save.deck ? Math.max(amount, g.awareness) : amount, 0);
+      byId('warning').textContent = awareness >= 1 ? 'DETECTED' : awareness > .32 ? 'GUARD SUSPICION' : '';
+      byId('timer').hidden = !this.timing;
+      if (this.timing) {
+        const time = ui.clock(Math.ceil(this.save.time));
+        byId('timer').textContent = time;
+        if (this.mode === 'puzzle') byId('puzzleTime').textContent = time;
+      }
+    }
+    if (this.activeClock >= this.toastUntil) byId('toast').textContent = '';
+    if (this.activeClock >= this.chapterUntil) byId('chapter').hidden = true;
+    if (this.activeClock >= this.radioUntil) byId('radio').hidden = true;
+    byId('scope').hidden = this.perspective !== 3;
+    byId('reticle').hidden = this.perspective === 3;
+    byId('reticle').classList.toggle('hit', this.activeClock < this.hitFlash);
+    const stress = this.save.health < 30 ? .19 + Math.sin(this.activeClock * 4.3) * .06 : 0;
+    byId('damage').style.opacity = String(Math.max(stress, this.damageFlash * .63));
+    this.markers.hidden = true;
+    if (point?.deck === this.save.deck && this.currentRamp < 0 && !this.catwalk) {
+      const spot = new T.Vector3(point.x, heights[point.deck] + (this.save.mission === 0 && !this.save.dead.includes('stern') ? 2.18 : 1.35), point.z);
+      const offset = spot.clone().sub(this.camera.position);
+      const distance = Math.hypot(point.x - this.save.x, point.z - this.save.z);
+      if (distance > 2.1 && offset.dot(this.camera.getWorldDirection(new T.Vector3())) > 0) {
+        spot.project(this.camera);
+        if (Math.abs(spot.x) < .92 && Math.abs(spot.y) < .83) {
+          this.markers.hidden = false;
+          this.markers.style.left = (spot.x + 1) * 50 + '%';
+          this.markers.style.top = (1 - spot.y) * 50 + '%';
+          this.markers.innerHTML = '<i></i>' + Math.round(distance) + ' m';
+        }
+      }
+    }
+  }
+  drawMap(big = false) {
+    const target = this.objective()[2];
+    paintMap(byId<HTMLCanvasElement>(big ? 'largeMap' : 'mini'), this.world, this.save, big ? this.mapDeck : this.save.deck, target,
+      this.flags.includes('radio') ? this.signals : [], !big);
+  }
+  simulate(dt: number) {
+    this.activeClock += dt;
+    this.save.stats.seconds += dt;
+    this.damageFlash = Math.max(0, this.damageFlash - dt * 2.1);
+    this.recoil = Math.max(0, this.recoil - dt * .38);
+    this.noise = this.noise.filter(n => n.until > this.activeClock);
+    if (this.timing) {
+      this.save.time -= dt;
+      if (this.save.time <= 0) { this.fail('The isolation window closed'); return; }
+    }
+    if (this.playing) this.move(dt);
+    else this.speed = 0;
+    this.updateCamera(dt);
+    this.audio.listener(this.eye, this.forward, this.save.deck === 1, this.save.danger);
+    if (this.playing && this.firing && (this.equipped === 'smg' || this.equipped === 'rifle')) this.fire();
+    if (this.reloadAt && this.activeClock >= this.reloadAt) {
+      const id = this.equipped, spec = weapons[id], mag = this.save.mags[id] ?? 0;
+      const amount = Math.min(spec.cap - mag, this.save.reserve[spec.ammo]);
+      this.save.mags[id] = mag + amount;
+      this.save.reserve[spec.ammo] -= amount;
+      this.reloadAt = 0;
+      this.audio.texture(.13, 1600, .20);
+    }
+    updateGuards(this, dt);
+    if (this.mode !== 'play' && this.mode !== 'puzzle') return;
+    for (const { figure, flag } of this.hostages) {
+      figure.root.visible = !this.flags.includes(flag);
+      figure.animate(this.activeClock, 0, flag !== 'captain', false);
+    }
+    if (this.playing) this.updateInteraction();
+    if (this.save.health < 24 && Math.floor(this.activeClock * 1.25) !== Math.floor((this.activeClock - dt) * 1.25))
+      this.audio.tone(62, 49, .18, .062);
+    for (const effect of this.effects) if (effect.expires < this.activeClock) this.removeEffect(effect.object);
+    this.effects = this.effects.filter(e => e.expires >= this.activeClock);
+    if (this.activeClock >= this.nextSignal) {
+      this.nextSignal = this.activeClock + 1.3;
+      this.signals = snapshot(this.guardList, this.activeClock);
+    }
+    if (this.activeClock >= this.nextMap) {
+      this.nextMap = this.activeClock + .17;
+      this.drawMap();
+    }
+    if (this.tier >= 1 && this.activeClock > this.lastChatter + 24) {
+      this.comms(this.save.mission === 3 ? 'Cargo detail, confirm the Bay 06 seals.' : this.tier >= 3 ? 'Stay on station. Keep the access routes covered.' : 'Report in. Something’s wrong below deck.');
+    }
+    if (this.mode === 'puzzle' && this.puzzleError && this.activeClock > this.puzzleReset) {
+      this.puzzleError = false;
+      this.showPuzzle();
+    }
+    this.updateHud();
+  }
+  cinematic() {
+    const t = this.clock - this.cinematicStart, insertion = this.mode === 'insertion';
+    this.helo.rotor.rotation.y = this.clock * 49;
+    this.spy.root.visible = true;
+    if (insertion) {
+      this.camera.position.set(8.8 - t * 1.1, 7.6 - t * .90, 42.1 - t * 1.15);
+      this.camera.lookAt(0, 1.05, 30.1 - t * .49);
+      this.helo.root.position.set(4 + t * 4.8, 6 + t * .83, 34 + t * 2.1);
+      this.helo.root.rotation.y = -1.82;
+      if (t > 3.8) this.beginPlay();
+    } else {
+      this.camera.position.set(-8 + t * .92, 3.5 + t * .7, -48.5 + t * .3);
+      this.camera.lookAt(.55 + t * .52, 1.65 + t * .73, -57 - t * .65);
+      const climb = Math.max(0, t - 2.4);
+      this.helo.root.position.set(.8 + Math.max(0, 2 - t) * 5 + climb * .85, 2.45 + Math.max(0, 2 - t) * 1.8 + climb * 1.65, -58.4 - climb * 3.1);
+      this.helo.root.rotation.y = -.20 - climb * .25;
+      if (t > 2.35) this.spy.root.visible = false;
+      if (t > 6.4) {
+        this.mode = 'results';
+        this.audio.volume(0);
+        ui.results(this.save);
+      }
+    }
+  }
+  frame = (timestamp: number) => {
+    requestAnimationFrame(this.frame);
+    const dt = this.lastFrame ? Math.min(.08, (timestamp - this.lastFrame) / 1000) : .016;
+    this.lastFrame = timestamp;
+    this.clock += dt;
+    const interactive = this.mode === 'play' || this.mode === 'puzzle';
+    const cinema = this.mode === 'insertion' || this.mode === 'extraction';
+    if (interactive) this.simulate(dt);
+    if (cinema) this.cinematic();
+    if (interactive || cinema || this.needsRender) {
+      this.needsRender = false;
+      this.world.update(this.clock, dt, this.tier, this.settings.quality, this.camera.position);
+      const renderer = this.renderer;
+      renderer.clear();
+      renderer.render(this.world.scene, this.camera);
+      if (interactive && this.perspective > 0 && this.perspective < 3) {
+        renderer.clearDepth();
+        renderer.render(this.view, this.viewCamera);
+      }
+    }
+  };
+}
+
+try { new Game(); } catch (error) {
+  console.error(error);
+  const node = byId('unsupported');
+  node.hidden = false;
+  node.textContent = 'Dead Freight requires a desktop browser with WebGL 2 enabled.';
+}

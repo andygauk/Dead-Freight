@@ -1,0 +1,259 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { extname, join } from 'node:path';
+import { chromium } from 'playwright';
+import { build } from 'vite';
+
+const dist = await mkdtemp(join(tmpdir(), 'dead-freight-test-'));
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.woff2': 'font/woff2', '.woff': 'font/woff' };
+let browser;
+try {
+  await build({
+    logLevel: 'error',
+    build: { outDir: dist, emptyOutDir: true },
+    plugins: [{
+      name: 'playthrough-fixture',
+      enforce: 'pre',
+      transform(source, id) {
+        if (!id.endsWith('/src/main.ts')) return;
+        assert(source.includes('try { new Game(); }'), 'game entry point changed');
+        return source.replace('try { new Game(); }', 'try { globalThis.testGame = new Game(); }');
+      },
+    }],
+  });
+  browser = await chromium.launch({
+    executablePath: process.env.CHROME_BIN || undefined,
+    args: ['--enable-webgl', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'],
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  // Serve the static build through the browser fixture without a network listener.
+  await page.route('https://dead-freight.test/**', async route => {
+    const path = new URL(route.request().url()).pathname.slice(1) || 'index.html';
+    try { await route.fulfill({ contentType: types[extname(path)], body: await readFile(join(dist, path)) }); }
+    catch { await route.fulfill({ status: 404, body: 'Missing test asset' }); }
+  });
+  await page.addInitScript(() => {
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = callback => {
+      if (callback === window.testGame?.frame) return 0;
+      return raf(callback);
+    };
+  });
+  await page.goto('https://dead-freight.test/');
+  assert.equal(await page.evaluate(() => document.getElementById('unsupported').hidden), true, errors.join(' / '));
+  await page.getByRole('heading', { name: /DEAD\s*FREIGHT/i }).waitFor();
+  const art = await page.evaluate(async () => {
+    const image = new Image();
+    image.src = '/night-watch.webp';
+    await image.decode();
+    return image.naturalWidth;
+  });
+  assert(art > 1000);
+  if (process.env.DEAD_FREIGHT_SHOTS) await page.screenshot({ path: '/tmp/dead-freight-menu.png' });
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  await page.getByText('Cycle perspective').waitFor();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByLabel('Graphics quality').selectOption('Low');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.getByRole('button', { name: 'New Operation' }).click();
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => document.pointerLockElement?.tagName === 'CANVAS');
+  await page.keyboard.press('Space');
+  assert.equal(await page.evaluate(() => testGame.perspective), 1);
+  await page.keyboard.press('Space');
+  assert.equal(await page.evaluate(() => testGame.perspective), 2);
+  await page.keyboard.press('Space');
+  assert.equal(await page.evaluate(() => testGame.perspective), 0);
+  await page.keyboard.press('m');
+  await page.getByRole('heading', { name: 'Ship Map' }).waitFor();
+  await page.getByRole('button', { name: 'Bridge deck' }).click();
+  assert.equal(await page.evaluate(() => testGame.mapDeck), 2);
+  await page.getByRole('button', { name: 'Close Map' }).click();
+  await page.keyboard.press('Tab');
+  await page.getByRole('heading', { name: 'Mission Log' }).waitFor();
+  await page.getByRole('button', { name: 'Return to Operation' }).click();
+  if (process.env.DEAD_FREIGHT_SHOTS) {
+    await page.evaluate(() => {
+      testGame.simulate(.016);
+      testGame.world.update(1, .016, 0, 'Balanced', testGame.camera.position);
+      testGame.renderer.clear();
+      testGame.renderer.render(testGame.world.scene, testGame.camera);
+    });
+    await page.screenshot({ path: '/tmp/dead-freight-game.png' });
+  }
+  const result = await page.evaluate(() => {
+    const g = window.testGame;
+    function check(value, text) { if (!value) throw new Error(text); }
+    function go(x, z, label) {
+      const elapsed = g.activeClock;
+      g.keys.clear();
+      g.keys.add('KeyW');
+      for (let i = 0; i < 1300; i++) {
+        const dx = x - g.save.x, dz = z - g.save.z, distance = Math.hypot(dx, dz);
+        if (distance < .045) break;
+        g.save.yaw = Math.atan2(-dx, -dz);
+        g.move(Math.min(.035, distance / 4.1));
+      }
+      g.keys.clear();
+      g.activeClock = elapsed;
+      check(Math.hypot(x - g.save.x, z - g.save.z) < .13, `Blocked at ${label}: ${g.save.x.toFixed(2)}, ${g.save.z.toFixed(2)}, deck ${g.save.deck}, ramp ${g.currentRamp}`);
+    }
+    function interact(id, x, z) {
+      g.save.yaw = Math.atan2(g.save.x - x, g.save.z - z);
+      g.updateCamera(.1, true);
+      g.updateInteraction();
+      check(g.interaction?.id === id, `Expected ${id}; got ${g.interaction?.id} at ${g.save.x}, ${g.save.z} deck ${g.save.deck}`);
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyE' }));
+    }
+    const guard = g.guardList[0];
+    g.perspective = 1;
+    g.save.yaw = Math.atan2(g.save.x - guard.position.x, g.save.z - guard.position.z);
+    g.pitch = 0;
+    g.updateCamera(.1, true);
+    g.fire();
+    check(guard.dead && g.save.stats.hits === 1 && g.save.mags.hush === 7, 'Suppressed pistol headshot');
+    go(guard.position.x, guard.position.z + 1.23, 'stern patrol');
+    interact('radio', guard.position.x, guard.position.z);
+    check(g.save.mission === 1 && g.checkpoint.flags.includes('radio'), 'Radio checkpoint');
+    const infantry = g.items.find(item => item.id === 'loot-stern');
+    interact(infantry.id, infantry.x, infantry.z);
+    check(g.save.reserve['9 mm'] === 22, 'Compatible ammunition only');
+    g.select(0);
+    check(g.equipped === 'sidearm', 'Service pistol selection');
+    g.reload();
+    g.activeClock += 2;
+    g.simulate(.016);
+    check(g.save.mags.sidearm === 12 && g.save.reserve['9 mm'] === 10, 'Scarce reload');
+    g.select(0);
+    go(0, 31, 'aft crossing');
+    go(-10.65, 32.09, 'crew access');
+    interact('crewAccess', -10.65, 30.5);
+    go(-10.65, 22.61, 'crew staircase');
+    check(g.save.deck === 1, 'Entered crew deck');
+    go(-10.65, 19.41, 'port passage');
+    go(0, 19.41, 'central passage');
+    go(0, 12.49, 'holding room');
+    interact('brig', 0, 11.1);
+    go(.3, 9.86, 'detained engineer');
+    interact('crew', .3, 8.5);
+    check(g.save.mission === 2 && g.save.stats.rescues === 1 && g.checkpoint.health === g.save.health, 'Crew checkpoint');
+    go(.3, 19.41, 'crew return');
+    go(-10.65, 19.41, 'port return');
+    go(-10.65, 32.84, 'stern return');
+    check(g.save.deck === 0, 'Returned to weather deck');
+    go(9.95, 32.84, 'stern crossing');
+    go(9.95, 23.9, 'bridge access');
+    interact('bridgeAccess', 9.95, 22.35);
+    go(9.95, 9.44, 'bridge staircase');
+    check(g.save.deck === 2, 'Reached bridge deck');
+    go(8.16, 9.44, 'bridge landing');
+    go(8.16, 11.55, 'bridge entrance');
+    go(6.8, 11.55, 'wheelhouse');
+    go(6.8, 10.5, 'wheelhouse aisle');
+    go(-3.23, 10.5, 'captain');
+    interact('captain', -4.5, 10.5);
+    check(g.save.mission === 3 && g.save.stats.rescues === 2, 'Captain checkpoint');
+    go(6.8, 10.5, 'bridge return');
+    go(6.8, 11.55, 'bridge door return');
+    go(8.16, 11.55, 'landing return');
+    go(8.16, 9.44, 'stair approach');
+    go(9.95, 9.44, 'stair top');
+    go(9.95, 23.25, 'stair descent');
+    go(11.63, 23.25, 'starboard passage');
+    go(11.63, 4.68, 'cargo approach');
+    go(9.3, 4.24, 'cargo gate');
+    interact('cargoGate', 9.3, 2.7);
+    go(9.3, .63, 'cargo access');
+    go(5.65, .63, 'central starboard aisle');
+    go(5.65, -12.64, 'manifest');
+    interact('manifest', 5.65, -14);
+    go(5.65, -20.74, 'cross aisle');
+    go(-10.66, -20.74, 'port cross aisle');
+    go(-10.66, -26.44, 'seal record');
+    interact('seal', -10.76, -27.8);
+    check(g.save.mission === 4 && g.timing && g.save.stats.intel === 2, 'Started final countdown');
+    go(-10.66, -39.87, 'forward port aisle');
+    go(7.53, -40.7, 'restricted gate');
+    interact('restricted', 7.53, -42.2);
+    go(7.31, -49.87, 'signal interlock');
+    interact('device', 7.31, -51.23);
+    check(g.mode === 'puzzle', 'Device panel opened');
+    const time = g.save.time;
+    g.glyph((g.reference[0] + 1) % 4);
+    g.simulate(.018);
+    check(g.save.time < time - 3 && g.puzzleProgress === 0, 'Wrong glyph penalized timer');
+    for (const glyph of g.reference) g.glyph(glyph);
+    check(g.flags.includes('disarmed') && !g.timing && g.mode === 'play', 'Device disarmed');
+    go(7.31, -44.2, 'container exit');
+    go(3.35, -44.2, 'bow aisle');
+    go(3.35, -57.4, 'bow');
+    go(1.71, -57.4, 'extraction beacon');
+    interact('extracted', .4, -58.2);
+    check(g.mode === 'extraction' && g.checkpoint.complete, 'Saved extraction');
+    g.clock = g.cinematicStart + 6.5;
+    g.cinematic();
+    check(g.mode === 'results', 'Results shown after extraction');
+    return { mission: g.save.mission + 1, stats: g.save.stats, danger: g.save.danger };
+  });
+  await page.getByRole('heading', { name: 'Operation Complete' }).waitFor();
+  assert(result.mission === 5 && result.stats.rescues === 2 && result.danger > 20);
+  await page.reload();
+  await page.getByRole('button', { name: 'Continue Operation' }).click();
+  await page.getByRole('heading', { name: 'Operation Complete' }).waitFor();
+  await page.getByRole('button', { name: 'Main Menu' }).click();
+  await page.getByRole('button', { name: 'New Operation' }).click();
+  await page.keyboard.press('Space');
+  await page.evaluate(() => {
+    const g = window.testGame;
+    const check = (value, note) => { if (!value) throw new Error(note); };
+    const [patrol] = g.guardList;
+    check(g.world.navigation({ x: -6.4, z: 28 }, { x: -2.3, z: 28 }, 0).length >= 4, 'Patrol navigation goes around cover');
+    patrol.yaw = 0;
+    g.emitNoise(g.spy.root.position, 0, 22, 'another-guard');
+    g.simulate(.05);
+    check(patrol.state === 'Investigating', 'Guards investigate nearby enemy noise');
+    patrol.yaw = Math.PI;
+    const savedRandom = Math.random;
+    Math.random = () => .02;
+    try {
+      for (let i = 0; i < 66; i++) g.simulate(.05);
+    } finally {
+      Math.random = savedRandom;
+    }
+    check(g.save.danger > 0 && g.save.health < 100, 'Sighting raises danger and enemy engagement causes damage');
+    g.addDanger(90);
+    g.simulate(.05);
+    check(g.tier === 4 && g.guardList.some(unit => unit.spec.tier === 4 && unit.active), 'Lockdown mobilizes reserve guards');
+    g.drop('spotter', g.save.x, g.save.z - .7, 0);
+    g.updateInteraction();
+    check(g.interaction?.id === 'loot-spotter', 'Scoped rifle can be recovered');
+    g.interaction.act();
+    g.select(3);
+    g.perspective = 2;
+  });
+  await page.keyboard.press('Space');
+  assert.equal(await page.evaluate(() => testGame.perspective), 3);
+  await page.keyboard.press('Space');
+  assert.equal(await page.evaluate(() => testGame.perspective), 0);
+  await page.evaluate(() => testGame.damage(1000));
+  await page.getByRole('heading', { name: 'Operation Failed' }).waitFor();
+  await page.getByRole('button', { name: 'Restart Checkpoint' }).click();
+  assert.deepEqual(await page.evaluate(() => [testGame.save.health, testGame.save.danger, testGame.save.mission]), [100, 0, 0]);
+  await page.evaluate(() => {
+    testGame.save.mission = 4;
+    testGame.save.time = .02;
+    testGame.simulate(.05);
+  });
+  await page.getByText('The isolation window closed.', { exact: false }).waitFor();
+  assert.deepEqual(errors, []);
+  console.log('Passed browser playthrough, checkpoint restart, guard escalation, weapon sights, scope, timer and extraction.', result);
+} finally {
+  await browser?.close();
+  await rm(dist, { recursive: true, force: true });
+}

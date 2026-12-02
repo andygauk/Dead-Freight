@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#08121a" />
+    <meta
+      name="description"
+      content="Dead Freight, a single-player 3D maritime espionage game."
+    />
+    <title>Dead Freight</title>
+  </head>
+  <body>
+    <div id="game"></div>
+    <div id="hud" hidden>
+      <section class="objective plate">
+        <span id="missionLabel" class="eyebrow"></span
+        ><strong id="objective"></strong><span id="objectiveHint"></span>
+      </section>
+      <section class="radar plate">
+        <div class="radar-label">
+          <span>SHIP POSITION</span><span id="deckLabel"></span>
+        </div>
+        <canvas id="mini" width="196" height="135"></canvas
+        ><span class="radar-key"><kbd>M</kbd> SHIP MAP</span>
+      </section>
+      <div id="warning"></div>
+      <div id="timer" hidden></div>
+      <div id="reticle"><i></i><i></i><i></i><i></i></div>
+      <div id="scope" hidden></div>
+      <div id="damage"></div>
+      <div id="chapter" role="status" hidden></div>
+      <div id="toast" role="status"></div>
+      <div id="prompt"></div>
+      <div id="radio" hidden><b>INTERCEPT</b><span></span></div>
+      <section class="vitals plate">
+        <div><span>VITALS</span><strong id="health">100</strong></div>
+        <div class="health-track"><i id="healthFill"></i></div>
+        <div class="danger-label">
+          <span>DANGER</span><strong id="danger">0%</strong>
+        </div>
+        <div class="danger-track"><i id="dangerFill"></i></div>
+        <span id="alertState">UNAWARE</span>
+      </section>
+      <section class="weapon plate">
+        <div class="weapon-meta">
+          <span id="perspective">THIRD PERSON</span><kbd>SPACE</kbd>
+        </div>
+        <strong id="weapon"></strong>
+        <div id="ammo"></div>
+        <div id="slots"></div>
+      </section>
+      <div class="hud-help"><kbd>TAB</kbd> OBJECTIVES <kbd>ESC</kbd> PAUSE</div>
+    </div>
+    <div id="overlay"></div>
+    <div id="unsupported" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

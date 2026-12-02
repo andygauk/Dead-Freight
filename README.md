@@ -1,0 +1,35 @@
+# Dead Freight
+
+Dead Freight is a single-player 3D stealth-action game set aboard the MV Blackwater. Five missions take you from the stern to the crew deck, bridge, cargo maze, and bow. Rescue the captain, identify the suspect container, disarm its device, and signal for extraction.
+
+## Play locally
+
+Use Node.js 20.19 or newer and a desktop browser with WebGL 2, a keyboard, and a mouse.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open the local address Vite prints. Click **New Operation** to capture the mouse. Press **Space** to skip the insertion cinematic or cycle cameras during play. **M** opens the deck map, **Tab** opens the mission log, and **Esc** pauses. Press **1** again while carrying a recovered service pistol to switch between pistols.
+
+Shots, sprints, discoveries, and confirmed sightings affect the guards around you. Danger carries across missions. Crouch to reduce noise, use cover to break line of sight, and search fallen patrols for compatible ammunition. The game saves checkpoints to this browser's local storage.
+
+## Build and deploy
+
+```sh
+npm run build
+npm run preview
+```
+
+Serve the contents of `dist/` over HTTP or HTTPS. The build uses relative asset URLs and works from a static host or a subdirectory. The game runs entirely in the browser and uses browser storage for saves and settings.
+
+## Verify
+
+```sh
+npm run check
+npx playwright install chromium
+npm test
+```
+
+Set `CHROME_BIN` to a local Chromium executable if one is already installed. The browser test builds the game, exercises the menus and pointer lock, traverses all five missions, checks disarming and extraction, then reloads the saved results.
