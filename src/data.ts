@@ -1,11 +1,13 @@
+import type { CaseFile, EvidenceId } from './case-file';
+
 export type Deck = 0 | 1 | 2;
 export const heights = [0, -4.4, 5.2] as const;
 export const deckNames = ['Weather deck', 'Crew deck', 'Bridge deck'];
 export const missions = [
-  { name: 'Insertion', objective: 'Recover the patrol radio', hint: 'A lone patrol is sweeping the stern.', checkpoint: [0, 34, 0] },
+  { name: 'Insertion', objective: 'Recover a patrol radio', hint: 'A spare sits by the port side of the landing ring. Avoid the patrol or recover his set.', checkpoint: [0, 34, 0] },
   { name: 'Below Deck', objective: 'Find the detained crew', hint: 'Follow the amber lights down the port stair.', checkpoint: [-10.8, 32, 0] },
   { name: 'Rescue the Captain', objective: 'Secure the captain on the bridge', hint: 'Return to the stern and take the starboard stair.', checkpoint: [9.9, 26, 0] },
-  { name: 'The Cargo Maze', objective: 'Identify the suspect container', hint: 'Check the cargo manifest and the seal record.', checkpoint: [10, 4.8, 0] },
+  { name: 'The Cargo Maze', objective: 'Identify the suspect container', hint: 'Compare the manifest and the seal record at the cargo tally station.', checkpoint: [10, 4.8, 0] },
   { name: 'Dead Freight', objective: 'Deactivate the device', hint: 'Open the restricted gate and find the marked container.', checkpoint: [7.7, -39, 0] },
 ] as const;
 
@@ -29,20 +31,35 @@ export const settingsDefaults = { quality: 'Balanced', sensitivity: 1, motion: .
 export type Settings = typeof settingsDefaults;
 export type Stats = { seconds: number; kills: number; rescues: number; intel: number; shots: number; hits: number; optional: number };
 export type Save = {
-  version: 1; mission: number; x: number; z: number; deck: Deck; yaw: number;
+  version: 2; caseFile: CaseFile; mission: number; x: number; z: number; deck: Deck; yaw: number;
   health: number; danger: number; flags: string[]; dead: string[];
   slots: (WeaponId | null)[]; selected: number; mags: Partial<Record<WeaponId, number>>;
   reserve: Record<Caliber, number>; stats: Stats; difficulty: Difficulty; time: number;
   visited: string[]; seed: number; drops: [string, number, number, Deck][]; complete?: boolean;
 };
 export function fresh(difficulty: Difficulty): Save {
-  return { version: 1, mission: 0, x: 0, z: 34, deck: 0, yaw: 0, health: 100, danger: 0,
+  return { version: 2, caseFile: { evidence: [], interviews: [] }, mission: 0, x: 0, z: 34, deck: 0, yaw: 0, health: 100, danger: 0,
     flags: [], dead: [], slots: ['hush', null, null, null], selected: 0, mags: { hush: 8 },
     reserve: { '9 mm': 16, '.45': 0, '6.8 mm': 0, '7.62 mm': 0 },
     stats: { seconds: 0, kills: 0, rescues: 0, intel: 0, shots: 0, hits: 0, optional: 0 },
     difficulty, time: difficulties[difficulty].time, visited: [], seed: Math.random() * 0x7fffffff | 0, drops: [] };
 }
-export const saveKey = 'dead-freight.checkpoint.v1';
+export const saveKey = 'dead-freight.checkpoint.v2';
+const legacySaveKey = 'dead-freight.checkpoint.v1';
+type LegacySave = Omit<Save, 'version' | 'caseFile'> & { version: 1 };
+export function readCheckpoint() {
+  const current = read<Save>(saveKey);
+  if (current?.version === 2 && Array.isArray(current.caseFile?.evidence) && Array.isArray(current.caseFile.interviews)) return current;
+  const old = read<LegacySave>(legacySaveKey);
+  if (old?.version !== 1 || !Array.isArray(old.flags)) return undefined;
+  const mapped: [string, EvidenceId][] = [
+    ['radio', 'radio'], ['diagram', 'plans'], ['engineLog', 'engine'], ['manifest', 'manifest'],
+    ['seal', 'seal'], ['captain', 'voyage'], ['disarmed', 'device'],
+  ];
+  const evidence = mapped.filter(([flag]) => old.flags.includes(flag)).map(([, id]) => id);
+  if (old.mission >= 4) evidence.push('match');
+  return { ...old, version: 2, caseFile: { evidence, interviews: [] } } satisfies Save;
+}
 export const settingsKey = 'dead-freight.settings.v1';
 export function read<T>(key: string): T | undefined {
   try { return JSON.parse(localStorage.getItem(key) ?? 'null') ?? undefined; } catch { return undefined; }
@@ -54,5 +71,6 @@ export const controls = [
   ['W A S D', 'Move'], ['Mouse / ↑ ↓ ← →', 'Look and aim'], ['Left mouse', 'Fire'],
   ['Right mouse', 'Steady aim'], ['SPACE', 'Cycle perspective'], ['SHIFT', 'Sprint'], ['CTRL', 'Crouch'],
   ['E', 'Interact'], ['F', 'Melee'], ['R', 'Reload'], ['1–4', 'Select weapon'], ['M', 'Ship map'],
-  ['TAB', 'Mission log'], ['ESC', 'Pause'],
+  ['TAB', 'Mission log'], ['I', 'Intelligence dossier'], ['G', 'Field glass'],
+  ['[ ] / Mouse wheel', 'Optical magnification'], ['X', 'Steady optics'], ['ESC', 'Pause'],
 ];

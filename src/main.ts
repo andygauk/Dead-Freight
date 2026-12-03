@@ -12,7 +12,7 @@ import * as T from 'three';
 import { World, ramps, bounds } from './world';
 import { Figure, Guard, guardDefinitions, helicopter, weaponModel } from './actors';
 import { Sound } from './sound';
-import { difficulties, fresh, heights, missions, deckNames, read, saveKey, settingsDefaults, settingsKey, states, weapons, write, type Deck, type Difficulty, type Save, type Settings, type WeaponId } from './data';
+import { difficulties, fresh, heights, missions, deckNames, read, readCheckpoint, saveKey, settingsDefaults, settingsKey, states, weapons, write, type Deck, type Difficulty, type Save, type Settings, type WeaponId } from './data';
 import { paintMap, region, snapshot, type Point, type Signal } from './intel';
 import { hostage, prop, type Item } from './mission';
 import { updateGuards, type Noise } from './stealth';
@@ -20,14 +20,19 @@ import * as ui from './ui';
 import { RenderBudget } from './render-budget';
 import { loadCharacter, type CharacterRole } from './character-assets';
 import { ImpactEffects } from './impact-effects';
+import { canPublish, caseLocations, caseNotes, people as contacts, questions, type EvidenceId, type Person } from './case-file';
+import * as field from './case-ui';
+import { magnifications, opticalFov, surveyPlate } from './optics';
 
 const { byId, overlay } = ui;
-type Mode = 'menu' | 'settings' | 'controls' | 'play' | 'pause' | 'map' | 'log' | 'puzzle' | 'failure' | 'results' | 'insertion' | 'extraction';
+type Mode = 'menu' | 'settings' | 'controls' | 'play' | 'pause' | 'map' | 'log' | 'puzzle' | 'failure' | 'results' | 'insertion' | 'extraction' | 'case' | 'interview';
 const arrowKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
 const inputMovement = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'];
 const hud = byId('hud');
 const limit = T.MathUtils.clamp;
 const up = new T.Vector3(0, 1, 0);
+const spareRadio = { x: -6.63, z: 34, deck: 0 } as const;
+const surveyLadderLanding = { x: caseLocations.survey.x, z: -21.54, deck: 0 } as const;
 const cameraNames = ['THIRD PERSON', 'FIRST PERSON', 'WEAPON SIGHTS', 'SNIPER SCOPE'];
 
 export class Game {
@@ -38,7 +43,7 @@ export class Game {
     motion: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : settingsDefaults.motion,
     ...read<Settings>(settingsKey),
   };
-  checkpoint = read<Save>(saveKey);
+  checkpoint = readCheckpoint();
   save = fresh(this.settings.difficulty);
   audio = new Sound();
   camera = new T.PerspectiveCamera(67, 1, .06, 620);
@@ -53,9 +58,23 @@ export class Game {
   private switchAt = -100;
   private previousYaw = 0;
   private aimCamera = 0;
+  private opticalBlend = 0;
+  private steadyBlend = 0;
+  private zoomIndex = 0;
+  private fieldGlass = false;
+  private priorPerspective = 0;
+  private surveyReady = false;
+  private readonly plateTarget = new T.Vector3(surveyPlate.x, surveyPlate.y, surveyPlate.z);
+  private readonly plateDirection = new T.Vector3();
+  private opticalHud = '';
+  private station?: field.Station;
+  private stationInput: number[] = [];
+  private interview?: Person;
+  private interviewReplyAt = -100;
+  private interviewDrawAt = 0;
   private crouchCamera = 0;
   items: Item[] = [];
-  hostages: { flag: string; figure: Figure; role: CharacterRole; releaseAt?: number }[] = [];
+  hostages: { flag: Person; figure: Figure; role: CharacterRole; releaseAt?: number }[] = [];
   effects: { object: T.Object3D; expires: number }[] = [];
   noise: Noise[] = [];
   keys = new Set<string>();
@@ -114,6 +133,8 @@ export class Game {
   get tier() { return Math.min(4, Math.floor(this.save.danger / 20)); }
   get difficulty() { return difficulties[this.save.difficulty] ?? difficulties.Agent; }
   get equipped() { return this.save.slots[this.save.selected] ?? 'hush'; }
+  get magnification() { return magnifications[this.zoomIndex]; }
+  get steadyOptics() { return this.aiming || this.keys.has('KeyX'); }
   get playing() { return this.mode === 'play'; }
   get timing() { return this.save.mission === 4 && !this.flags.includes('disarmed'); }
   constructor() {
@@ -171,13 +192,18 @@ export class Game {
         this.lock();
         return;
       }
-      if (e.button === 0) {
+      if (e.button === 0 && !this.fieldGlass) {
         this.firing = true;
         this.updateCamera(0);
         this.fire();
       }
       if (e.button === 2) this.aiming = true;
     });
+    this.renderer.domElement.addEventListener('wheel', e => {
+      if (!this.playing || this.perspective !== 3 || e.deltaY === 0) return;
+      e.preventDefault();
+      this.changeZoom(e.deltaY < 0 ? 1 : -1);
+    }, { passive: false });
     addEventListener('mouseup', e => {
       if (e.button === 0) this.firing = false;
       if (e.button === 2) this.aiming = false;
@@ -189,12 +215,12 @@ export class Game {
     });
     addEventListener('mousemove', e => {
       if (!this.playing || document.pointerLockElement !== this.renderer.domElement || !Number.isFinite(e.movementX + e.movementY)) return;
-      const scale = this.settings.sensitivity * (this.perspective === 3 ? .00062 : this.perspective === 2 ? .00155 : .0022) * (this.aiming ? .67 : 1);
+      const scale = this.settings.sensitivity * (this.perspective === 3 ? .0022 / this.magnification : this.perspective === 2 ? .00155 : .0022) * ((this.perspective === 3 ? this.steadyOptics : this.aiming) ? .67 : 1);
       this.look(-e.movementX * scale, -e.movementY * scale);
     });
     addEventListener('keydown', e => {
       if (this.playing || this.mode === 'puzzle' || this.mode === 'insertion') {
-        if (inputMovement.includes(e.code) || arrowKeys.includes(e.code) || ['Space','Tab','KeyM','KeyE','KeyF','KeyR','Escape'].includes(e.code)) e.preventDefault();
+        if (inputMovement.includes(e.code) || arrowKeys.includes(e.code) || ['Space','Tab','KeyM','KeyE','KeyF','KeyR','KeyI','KeyG','KeyX','BracketLeft','BracketRight','Escape'].includes(e.code)) e.preventDefault();
       }
       this.keys.add(e.code);
       if (e.repeat) return;
@@ -208,15 +234,33 @@ export class Game {
         if (number) this.glyph(Number(number[1]) - 1);
         return;
       }
+      if (this.mode === 'case' || this.mode === 'interview') {
+        if (e.code === 'Escape' || this.mode === 'case' && e.code === 'KeyI') this.resume();
+        return;
+      }
       if (!this.playing) {
         if (e.code === 'Escape' && this.mode === 'pause') this.resume();
         else if (e.code === 'Escape' && (this.mode === 'settings' || this.mode === 'controls')) this.back();
         return;
       }
       switch (e.code) {
-        case 'Space': this.perspective = (this.perspective + 1) % (this.equipped === 'scope' ? 4 : 3); break;
+        case 'Space':
+          if (this.fieldGlass) this.toggleGlass();
+          else this.perspective = (this.perspective + 1) % (this.equipped === 'scope' ? 4 : 3);
+          this.updateCamera(0);
+          break;
+        case 'KeyI': this.showDossier('Briefing'); break;
+        case 'KeyG': this.toggleGlass(); break;
+        case 'BracketLeft': this.changeZoom(-1); break;
+        case 'BracketRight': this.changeZoom(1); break;
         case 'KeyE':
-          if (this.interaction?.available()) {
+          this.updateCamera(0);
+          this.updateInteraction();
+          if (this.surveyReady) {
+            this.recordEvidence('inspection', { optional: true });
+            this.comms('CONTROL: K6 and a Greyhaven monogram. Same consignment, second source.');
+            this.showDocument('inspection');
+          } else if (this.interaction?.available()) {
             this.spy.perform('interact', this.activeClock, .39);
             this.interaction.act();
           }
@@ -257,6 +301,19 @@ export class Game {
         case 'audio': this.audio.start(this.settings.volume); this.audio.active(!this.audio.audioEnabled, this.settings.volume); this.showMenu(); break;
         case 'deck': this.showMap(Number(button.dataset.deck) as Deck); break;
         case 'glyph': this.glyph(Number(button.dataset.glyph)); break;
+        case 'case-tab': this.showDossier(field.tabs[Number(button.dataset.value)] ?? 'Briefing'); break;
+        case 'open-case': this.showDossier('Evidence'); break;
+        case 'case-map': this.showMap(this.save.deck); break;
+        case 'case-choice': this.chooseAtStation(Number(button.dataset.value)); break;
+        case 'question': this.ask(button.dataset.value ?? ''); break;
+        case 'give-aid': this.aidCrew(); break;
+        case 'handoff': {
+          const option = button.dataset.value;
+          if (option !== 'sealed' && !(option === 'public' && canPublish(this.save.caseFile))) break;
+          this.save.caseFile.outcome = option;
+          this.extract();
+          break;
+        }
       }
     });
     overlay.addEventListener('input', e => {
@@ -310,8 +367,11 @@ export class Game {
     this.mode = mode;
     this.keys.clear();
     this.firing = this.aiming = false;
-    if (document.pointerLockElement) document.exitPointerLock();
-    hud.hidden = !['puzzle'].includes(mode);
+    if (document.pointerLockElement) {
+      this.hasLock = false;
+      document.exitPointerLock();
+    }
+    hud.hidden = mode !== 'puzzle';
   }
   pause(message?: string) {
     this.pauseFor('pause');
@@ -325,8 +385,11 @@ export class Game {
     const notes = [];
     if (this.flags.includes('radio')) notes.push('Intercept tracking active');
     if (this.flags.includes('crew')) notes.push('Crew rescued · bridge access cleared');
-    if (this.flags.includes('manifest')) notes.push('Manifest · Bay 06');
-    if (this.flags.includes('seal')) notes.push('Seal record · CR–07');
+    if (this.flags.includes('manifest')) notes.push('Cargo manifest filed');
+    if (this.flags.includes('seal')) notes.push('Seal card filed');
+    if (this.save.caseFile.evidence.includes('match')) notes.push('Bay 06 · CR–07 verified');
+    const casePins = caseNotes(this.save.caseFile, this.flags, this.save.mission, this.save.danger).pins.filter(pin => pin.deck === deck);
+    if (casePins.length) notes.push('Intel stations · ' + casePins.map(pin => pin.label).join(', '));
     byId('mapIntel').textContent = notes.join('  /  ') || 'Explore the ship to reveal its layout.';
   }
   resume(keyboardCamera = this.keyboardCamera) {
@@ -344,17 +407,19 @@ export class Game {
   private panWithKeys(dt: number) {
     const horizontal = Number(this.keys.has('ArrowLeft')) - Number(this.keys.has('ArrowRight'));
     const vertical = Number(this.keys.has('ArrowUp')) - Number(this.keys.has('ArrowDown'));
-    const rate = (this.perspective === 3 ? .49 : this.perspective === 2 ? 1.1 : 1.78) * (this.aiming ? .72 : 1);
+    const rate = (this.perspective === 3 ? 1.45 / this.magnification : this.perspective === 2 ? 1.1 : 1.78) * ((this.perspective === 3 ? this.steadyOptics : this.aiming) ? .72 : 1);
     this.look(horizontal * rate * dt, vertical * rate * dt * .78);
   }
   beginPlay() {
     this.mode = 'play';
+    this.interview = this.station = undefined;
     this.helo.root.visible = false;
     overlay.className = '';
     overlay.replaceChildren();
     hud.hidden = false;
     this.needsRender = true;
     this.updateCamera(.18, true);
+    this.updateHud();
     if (this.captureFailed) this.pause('Mouse capture was blocked. Resume to try again.');
   }
   newOperation() {
@@ -374,6 +439,9 @@ export class Game {
   load(record: Save) {
     this.save = structuredClone(record);
     this.pitch = -.055;
+    this.zoomIndex = this.opticalBlend = this.steadyBlend = 0;
+    this.fieldGlass = this.surveyReady = false;
+    this.hudAt = 0;
     this.perspective = this.recoil = this.reloadAt = this.damageFlash = this.activeClock = 0;
     this.lastFire = this.lastMelee = this.switchAt = -100;
     this.hitFlash = this.aimCamera = this.crouchCamera = 0;
@@ -424,7 +492,9 @@ export class Game {
   }
   persist() {
     this.checkpoint = structuredClone(this.save);
-    if (this.currentRamp >= 0 || this.catwalk) {
+    if (this.catwalk) {
+      Object.assign(this.checkpoint, surveyLadderLanding, { yaw: 0 });
+    } else if (this.currentRamp >= 0) {
       const [x, z, deck] = missions[this.save.mission].checkpoint;
       Object.assign(this.checkpoint, { x, z, deck, yaw: 0 });
     }
@@ -478,7 +548,7 @@ export class Game {
     I('restricted', 'Open restricted gate', 7.53, -42.2, 0, () => {
       this.open('restricted');
       this.addDanger(6);
-      this.comms('Forward gate has been opened. Check Bay 06.');
+      this.comms('CONTROL: Forward gate open. Head for the CR–07 isolation panel.');
       this.persist();
     }, () => this.save.mission === 4);
     const collect = (id: string, text: string, x: number, z: number, deck: Deck, type: string, lift: number, act: () => void, condition?: () => boolean) =>
@@ -486,21 +556,37 @@ export class Game {
     collect('food', 'Eat galley rations', -5.82, 25.37, 1, 'food', 1.08, () => this.heal(30, 'Galley rations'), () => this.save.health < 100);
     collect('medkit', 'Use medical kit', 5.2, 18.2, 1, 'medical', .61, () => this.heal(42, 'Medical kit'), () => this.save.health < 100);
     collect('bowmed', 'Use emergency medical kit', 10.8, -39.1, 0, 'medical', .12, () => this.heal(33, 'Emergency kit'), () => this.save.health < 100);
-    collect('diagram', 'Read ship diagrams', 5.12, 23.17, 1, 'intel', .63, () => this.getIntel('Deck plans added to ship map', true));
+    I('spareRadio', 'Recover spare patrol radio', spareRadio.x, spareRadio.z, spareRadio.deck, () => this.recoverRadio(),
+      () => this.save.mission === 0, prop(this.world, spareRadio.x, spareRadio.z, spareRadio.deck, 'radio', 1.03));
+    collect('dressing', 'Take crew dressing kit', 3.04, 20.1, 1, 'medical', .30, () => {
+      this.persist();
+      this.toast('Crew dressing acquired · Bring it to Mara');
+    }, () => this.save.mission >= 1 && !this.flags.includes('crewAid'));
+    const document = (flag: string, source: EvidenceId, text: string, x: number, z: number, deck: Deck, lift: number,
+      mission: number, optional = true, style = 'intel') =>
+      collect(flag, text, x, z, deck, style, lift, () => {
+        this.recordEvidence(source, { optional });
+        this.showDocument(source);
+      }, () => this.save.mission >= mission);
+    const terminal = (id: field.Station, text: string, lift: number, mission: number) => {
+      const { x, z, deck } = caseLocations[id];
+      this.item({ id, text, x, z, deck, model: prop(this.world, x, z, deck, 'terminal', lift),
+        available: () => this.save.mission >= mission, act: () => this.openStation(id) });
+    };
+    document('watchBoard', 'roster', 'Compare galley watch board', caseLocations.roster.x, caseLocations.roster.z, 1, .84, 1);
+    document('routeDrawer', 'route', 'Read second navigation chart', caseLocations.route.x, caseLocations.route.z, 2, .85, 2);
+    document('channelCard', 'codes', 'Read dead-letter channel card', caseLocations.codes.x, caseLocations.codes.z, 1, 1.07, 1);
+    terminal('replay', 'Reconstruct security archive', 1.0, 2);
+    terminal('relay', 'Open dead-letter relay', 1.0, 2);
+    terminal('tally', 'Compare the cargo records', .8, 3);
+    collect('diagram', 'Read ship diagrams', 5.12, 23.17, 1, 'intel', .63, () => { this.recordEvidence('plans', { optional: true }); this.showDocument('plans'); });
     collect('card', 'Take security access card', -4.7, 25.33, 1, 'intel', 1.02, () => this.getIntel('Security access card acquired', true));
-    collect('engineLog', 'Read engine-room log', 5.7, 6.76, 1, 'intel', 1.63, () => this.getIntel('Engine logs link the boarding party to Bay 06', true));
-    collect('manifest', 'Read cargo manifest', 5.65, -14, 0, 'cargo', .20, () => {
-      this.getIntel('Manifest isolates Bay 06');
-      this.comms('Manifest check: irregular transfer to Bay 06.');
-      this.cargoCheck();
-    }, () => this.save.mission >= 3);
-    collect('seal', 'Inspect seal records', -10.76, -27.8, 0, 'cargo', .20, () => {
-      this.getIntel('Seal record identifies container CR–07');
-      this.cargoCheck();
-    }, () => this.save.mission >= 3);
+    document('engineLog', 'engine', 'Read auxiliary load monitor', 6.55, 7.7, 1, 1.05, 1, true, 'terminal');
+    document('manifest', 'manifest', 'Read cargo manifest', caseLocations.manifest.x, caseLocations.manifest.z, 0, .2, 3, false, 'cargo');
+    document('seal', 'seal', 'Inspect seal records', caseLocations.seal.x, caseLocations.seal.z, 0, .2, 3, false, 'cargo');
     collect('overwatch', 'Record container serials', -9.75, -26.8, 0, 'intel', 3.32,
-      () => this.getIntel('Overhead survey recorded', true), () => this.catwalk);
-    I('ladderUsed', 'Climb cargo ladder', -9.75, -22.1, 0, () => {
+      () => { this.getIntel('Survey station · Use G and look forward along the port rail', true); this.persist(); }, () => this.catwalk);
+    I('ladderUsed', 'Climb cargo ladder', caseLocations.survey.x, caseLocations.survey.z, 0, () => {
       this.catwalk = true;
       this.save.x = -9.75;
       this.save.z = -23.12;
@@ -508,16 +594,15 @@ export class Game {
     }, () => !this.catwalk);
     I('ladderDown', 'Descend cargo ladder', -9.75, -23.19, 0, () => {
       this.catwalk = false;
-      this.save.x = -9.75;
-      this.save.z = -22.15;
-      this.ground = 0;
+      Object.assign(this.save, surveyLadderLanding);
+      this.ground = heights[surveyLadderLanding.deck];
     }, () => this.catwalk);
     const people = [
-      { id: 'crew', name: 'Release detained engineer', x: .3, z: 8.5, deck: 1 as const, line: 'ENGINEER: They took the captain upstairs. Use the starboard stair.' },
-      { id: 'crew2', name: 'Release deckhand', x: 5.7, z: 25.3, deck: 1 as const, line: 'DECKHAND: Check the bunk by the aft wall. I hid the deck plans there.' },
-      { id: 'captain', name: 'Rescue Captain Vale', x: -4.5, z: 10.5, deck: 2 as const, line: 'VALE: Take my credentials. The manifest and seal records will isolate the container.' },
+      { id: 'crew', name: 'Release Ivo Sen', x: .3, z: 8.5, deck: 1 as const, line: 'SEN: They took the captain upstairs. I can tell you what I saw.' },
+      { id: 'crew2', name: 'Release Mara Venn', x: 5.7, z: 25.3, deck: 1 as const, line: 'MARA: I hid the deck plans by my bunk. The people they brought aboard aren’t on the crew roll.' },
+      { id: 'captain', name: 'Rescue Captain Vale', x: -4.5, z: 10.5, deck: 2 as const, line: 'VALE: Take my credentials. Find the recalled consignment before they reach Breakwater Nine.' },
     ];
-    for (const person of people) {
+    for (const person of people as { id: Person; name: string; x: number; z: number; deck: Deck; line: string }[]) {
       const figure = hostage(this.world, person.x, person.z, person.deck, person.id === 'captain');
       const role = person.id === 'captain' ? 'vale' : person.id === 'crew2' ? 'deckhand' : 'engineer';
       const asset = this.characters.get(role);
@@ -532,9 +617,15 @@ export class Game {
         this.audio.release(figure.root.position);
         this.comms(person.line, true);
         if (person.id === 'crew') this.advance(2);
-        if (person.id === 'crew2') { this.save.stats.optional++; this.toast('Deckhand rescued'); }
-        if (person.id === 'captain') { this.addDanger(7); this.advance(3); }
+        if (person.id === 'crew2') { this.save.stats.optional++; this.persist(); this.toast('Mara released · Speak with her'); }
+        if (person.id === 'captain') {
+          this.recordEvidence('voyage', { count: false, checkpoint: false });
+          this.advance(3);
+          this.toast('Vale’s bridge orders filed · I to read', 5);
+        }
       }, () => person.id === 'crew' ? this.flags.includes('brig') : person.id === 'captain' ? this.save.mission === 2 : this.save.mission >= 1);
+      this.item({ id: `talk-${person.id}`, text: `Talk to ${contacts[person.id].name}`, x: person.x, z: person.z, deck: person.deck,
+        available: () => this.flags.includes(person.id), act: () => this.openInterview(person.id) });
     }
     const device = prop(this.world, 7.31, -51.23, 0, 'signal', .11);
     this.item({ id: 'device', text: 'Access signal interlock', x: 7.31, z: -51.23, deck: 0, model: device,
@@ -544,13 +635,85 @@ export class Game {
         this.pauseFor('puzzle');
         this.showPuzzle();
       } });
-    I('extracted', 'Signal extraction', .4, -58.2, 0, () => this.extract(), () => this.flags.includes('disarmed'), prop(this.world, .4, -58.2, 0, 'beacon'), 2.25);
+    I('extracted', 'Signal extraction', .4, -58.2, 0, () => { this.pauseFor('case'); field.handoff(this.save.caseFile, this.tier); }, () => this.flags.includes('disarmed'), prop(this.world, .4, -58.2, 0, 'beacon'), 2.25);
   }
-  cargoCheck() {
-    if (this.flags.includes('seal') && this.flags.includes('manifest') && this.save.mission === 3) {
-      this.addDanger(5);
-      this.advance(4);
+  private recordEvidence(id: EvidenceId, { optional = false, count = true, checkpoint = true } = {}) {
+    if (this.save.caseFile.evidence.includes(id)) return;
+    this.save.caseFile.evidence.push(id);
+    if (count) this.getIntel('Filed in the intelligence dossier', optional);
+    if (checkpoint) this.persist();
+  }
+  private recoverRadio() {
+    if (this.flags.includes('radio')) return;
+    this.addFlag('radio');
+    this.recordEvidence('radio', { count: false, checkpoint: false });
+    this.advance(1);
+    this.comms('INTERCEPT: The passengers are on the second ledger. Keep the first clean for Port Alder.', true);
+    this.toast('Field glass available · G  /  Dossier · I', 6);
+  }
+  private showDossier(tab: (typeof field.tabs)[number]) {
+    this.pauseFor('case');
+    const [objective, hint] = this.objective();
+    field.dossier(this.save, tab, objective, hint);
+  }
+  private showDocument(id: EvidenceId) {
+    this.pauseFor('case');
+    field.documentScreen(id);
+  }
+  private openStation(id: field.Station) {
+    this.pauseFor('case');
+    this.station = id;
+    this.stationInput = [];
+    field.stationScreen(id, this.save.caseFile, this.stationInput, false, id === 'relay' && this.tier >= 3);
+  }
+  private chooseAtStation(choice: number) {
+    if (this.mode !== 'case' || !this.station) return;
+    const id = this.station, station = field.stations[id], file = this.save.caseFile;
+    if (id === 'relay' && this.tier >= 3 || file.evidence.includes(station.result) || station.required.some(item => !file.evidence.includes(item))) return;
+    const matched = choice === station.order[this.stationInput.length];
+    if (matched) {
+      this.stationInput.push(choice);
+      if (id === 'relay') this.audio.tone(350 + choice * 120, 380 + choice * 120, .2, .12);
+    } else this.stationInput = [];
+    if (this.stationInput.length !== station.order.length) {
+      field.stationScreen(id, file, this.stationInput, !matched);
+      return;
     }
+    this.recordEvidence(station.result, { optional: id !== 'tally', checkpoint: id !== 'tally' });
+    if (id === 'relay') this.comms('GREYHAVEN DISPATCH: Run Undertow at Breakwater Nine. Transfer the auditors before daylight.', true);
+    if (id === 'tally') {
+      this.advance(4);
+      this.comms('CONTROL: CR–07 confirmed. The forward gate is yours. Undertow is entering its isolation window.', true);
+    }
+    this.showDocument(station.result);
+  }
+  private openInterview(person: Person) {
+    this.pauseFor('interview');
+    this.interview = person;
+    this.interviewReplyAt = -100;
+    this.interviewDrawAt = 0;
+    field.dialogue(person, this.save);
+  }
+  private ask(id: string) {
+    if (this.mode !== 'interview' || !this.interview) return;
+    const question = questions[this.interview].find(item => item.id === id);
+    const file = this.save.caseFile;
+    if (!question || question.requires?.some(item => !file.evidence.includes(item))) return;
+    if (id === 'mara-testimony' && !this.flags.includes('crewAid')) return;
+    if (!file.interviews.includes(id)) file.interviews.push(id);
+    if (question.learns) this.recordEvidence(question.learns, { optional: question.learns === 'witness' });
+    this.persist();
+    this.interviewReplyAt = this.clock;
+    field.dialogue(this.interview, this.save, id);
+  }
+  private aidCrew() {
+    if (this.mode !== 'interview' || this.interview !== 'crew2' || !this.flags.includes('dressing') || this.flags.includes('crewAid')) return;
+    this.addFlag('crewAid');
+    this.save.stats.optional++;
+    this.persist();
+    this.audio.tone(315, 490, .22, .08);
+    this.interviewReplyAt = this.clock;
+    field.dialogue(this.interview, this.save);
   }
   getIntel(text: string, optional = false) {
     this.save.stats.intel++;
@@ -570,11 +733,7 @@ export class Game {
     if (id === 'stern') {
       const model = prop(this.world, x, z - .15, deck, 'radio');
       this.item({ id: 'radio', text: 'Collect patrol radio', x, z, deck, model,
-        available: () => !this.flags.includes('radio'), act: () => {
-          this.addFlag('radio');
-          this.comms('Has anyone seen the rear deck patrol? Check the crew access.', true);
-          this.advance(1);
-        } });
+        available: () => !this.flags.includes('radio'), act: () => this.recoverRadio() });
     }
     const loot = 'loot-' + id, spec = weapons[def.weapon];
     const ax = limit(x + .57, bounds.minX + .5, bounds.maxX - .5), az = z + .22;
@@ -601,9 +760,9 @@ export class Game {
   objective(): [string, string, Point | undefined] {
     const m = this.save.mission;
     if (m === 0) {
-      const stern = this.guardList[0], drop = this.save.drops.find(d => d[0] === 'stern');
-      return [missions[0].objective, drop ? 'Collect the radio from the neutralised patrol.' : missions[0].hint,
-        stern ? { x: drop?.[1] ?? stern.position.x, z: drop?.[2] ?? stern.position.z, deck: 0 } : undefined];
+      const drop = this.save.drops.find(d => d[0] === 'stern');
+      return [missions[0].objective, drop ? 'Collect the patrol’s radio or look beside the port landing ring for the spare.' : missions[0].hint,
+        drop ? { x: drop[1], z: drop[2], deck: drop[3] } : spareRadio];
     }
     if (m === 1 && this.save.deck === 0) return ['Enter the crew deck', missions[1].hint, { x: -10.65, z: 30.5, deck: 0 }];
     if (m === 1) return [missions[1].objective, 'Reach the holding room past the galley.', { x: 0, z: this.flags.includes('brig') ? 8.5 : 11.1, deck: 1 }];
@@ -612,8 +771,11 @@ export class Game {
     if (m === 2) return [missions[2].objective, 'Captain Vale is held inside the wheelhouse.', { x: -4.5, z: 10.5, deck: 2 }];
     if (m === 3 && this.save.deck === 2) return ['Reach the container deck', 'Descend the starboard stair to the cargo gate.', { x: 9.95, z: 9.6, deck: 2 }];
     if (m === 3 && !this.flags.includes('cargoGate')) return ['Open the container deck', 'Use the captain’s credentials at the starboard gate.', { x: 9.3, z: 2.7, deck: 0 }];
-    if (m === 3) return [missions[3].objective, this.flags.includes('manifest') ? 'Find the seal record on the port side.' : 'Find the manifest in the middle starboard aisle.',
-      this.flags.includes('manifest') ? { x: -9.77, z: -27.8, deck: 0 } : { x: 5.65, z: -14, deck: 0 }];
+    if (m === 3) {
+      if (!this.flags.includes('manifest')) return [missions[3].objective, caseLocations.manifest.hint, caseLocations.manifest];
+      if (!this.flags.includes('seal')) return [missions[3].objective, caseLocations.seal.hint, caseLocations.seal];
+      return ['Verify the recalled consignment', 'Compare the seal card and manifest at the port tally station.', caseLocations.tally];
+    }
     if (this.flags.includes('disarmed')) return ['Reach extraction', 'Follow the bow lights and activate the beacon.', { x: .4, z: -58.2, deck: 0 }];
     return [missions[4].objective, missions[4].hint, this.flags.includes('restricted') ? { x: 7.31, z: -51.23, deck: 0 } : { x: 7.53, z: -42.2, deck: 0 }];
   }
@@ -648,15 +810,16 @@ export class Game {
       this.puzzleError = true;
       this.puzzleReset = this.activeClock + .7;
       this.save.time -= 3;
+      if (this.save.time <= 0) { this.fail('The isolation window closed'); return; }
       this.audio.tone(210, 137, .28, .17);
       this.emitNoise(this.spy.root.position, this.save.deck, 7, 'panel');
     }
     if (this.puzzleProgress === this.reference.length) {
       this.addFlag('disarmed');
-      this.persist();
+      this.recordEvidence('device', { count: false });
       this.resume();
       this.toast('Device isolated · Move to extraction', 5);
-      this.comms('CONTROL: Signal is clean. Proceed to the bow.');
+      this.comms('CONTROL: Undertow is offline. Its cache has the twelve names and Greyhaven’s transfer berth.', true);
     } else this.showPuzzle();
   }
   extract() {
@@ -692,6 +855,7 @@ export class Game {
   }
   select(index: number) {
     if (!this.save.slots[index]) return;
+    if (this.fieldGlass) this.toggleGlass();
     if (index === 0 && this.save.selected === 0 && this.save.mags.sidearm !== undefined)
       this.save.slots[0] = this.save.slots[0] === 'hush' ? 'sidearm' : 'hush';
     this.save.selected = index;
@@ -723,7 +887,7 @@ export class Game {
     this.emitNoise(this.spy.root.position, this.save.deck, 1.8, 'reload');
   }
   fire() {
-    if (!this.playing || this.reloadAt > 0) return;
+    if (!this.playing || this.fieldGlass || this.reloadAt > 0) return;
     const id = this.equipped, spec = weapons[id];
     if (this.activeClock < this.lastFire + spec.interval) return;
     const mag = this.save.mags[id] ?? 0;
@@ -739,7 +903,7 @@ export class Game {
     this.save.mags[id] = mag - 1;
     this.save.stats.shots++;
     this.recoil = id === 'scope' ? .14 : .067 + spec.damage * .00037;
-    const spread = spec.spread * (this.aiming || this.perspective >= 2 ? .4 : 1) * (this.speed > 3.5 ? 1.6 : .63);
+    const spread = spec.spread * (this.perspective === 3 && this.steadyOptics ? .21 : this.aiming || this.perspective >= 2 ? .4 : 1) * (this.speed > 3.5 ? 1.6 : .63);
     const direction = this.camera.getWorldDirection(new T.Vector3());
     const across = direction.clone().cross(up).normalize();
     direction.addScaledVector(across, (Math.random() - .5) * spread);
@@ -915,6 +1079,12 @@ export class Game {
     }
   }
   updateInteraction() {
+    this.surveyReady = false;
+    if (this.catwalk && this.perspective === 3 && this.save.mission >= 3 && !this.save.caseFile.evidence.includes('inspection')) {
+      this.plateDirection.copy(this.plateTarget).sub(this.camera.position).normalize();
+      this.camera.getWorldDirection(this.focus);
+      this.surveyReady = this.focus.dot(this.plateDirection) > .9995 && this.world.obstruction(this.eye, this.plateTarget) > .98;
+    }
     let nearest = Infinity, choice: Item | undefined;
     for (const item of this.items) {
       const live = item.available();
@@ -930,13 +1100,39 @@ export class Game {
       const cost = distance - alignment * .62 - (item.id === 'radio' ? .60 : 0);
       if (cost < nearest) { nearest = cost; choice = item; }
     }
-    if (choice !== this.interaction) byId('prompt').innerHTML = choice ? '<kbd>E</kbd>' + choice.text : '';
+    const prompt = this.surveyReady ? 'Photograph hoist plate' : choice?.text ?? '';
+    const node = byId('prompt');
+    if (node.dataset.prompt !== prompt) {
+      node.dataset.prompt = prompt;
+      node.innerHTML = prompt ? '<kbd>E</kbd>' + prompt : '';
+    }
     this.interaction = choice;
   }
+  private toggleGlass() {
+    if (!this.flags.includes('radio')) { this.toast('Recover a radio to equip the field glass'); return; }
+    this.fieldGlass = !this.fieldGlass;
+    this.firing = false;
+    if (this.fieldGlass) {
+      this.priorPerspective = this.perspective;
+      this.perspective = 3;
+    } else this.perspective = this.priorPerspective;
+    this.updateCamera(0);
+  }
+  private changeZoom(delta: number) {
+    if (this.perspective === 3) this.zoomIndex = limit(this.zoomIndex + delta, 0, magnifications.length - 1);
+  }
   updateCamera(dt: number, snap = false) {
-    const yaw = this.save.yaw, pitch = this.pitch - this.recoil * .28;
+    const scoped = this.perspective === 3;
+    let yaw = this.save.yaw, pitch = this.pitch - this.recoil * .28;
     const { damp, lerp } = T.MathUtils;
     const motion = this.settings.motion;
+    this.opticalBlend = snap ? Number(scoped) : damp(this.opticalBlend, Number(scoped), 17, dt);
+    this.steadyBlend = snap ? Number(this.steadyOptics) : damp(this.steadyBlend, Number(this.steadyOptics), 9, dt);
+    if (scoped && motion) {
+      const sway = motion * this.opticalBlend * lerp(1, .13, this.steadyBlend) * (1 + Math.min(this.speed, 5) * .16);
+      yaw += Math.sin(this.activeClock * 1.71) * .0029 * sway;
+      pitch += Math.sin(this.activeClock * 2.35 + .7) * .0042 * sway;
+    }
     this.aimCamera = snap ? Number(this.aiming) : damp(this.aimCamera, Number(this.aiming), 16, dt);
     this.crouchCamera = snap ? Number(this.crouch) : damp(this.crouchCamera, Number(this.crouch), 15, dt);
     if (dt > 0) {
@@ -965,24 +1161,26 @@ export class Game {
     }
     this.camera.lookAt(this.focus.copy(this.eye).addScaledVector(this.forward, 38));
     if (this.perspective < 2) this.camera.rotateZ(motion * (this.spy.turnLean * -.012 + this.damageFlash * .019));
-    const fov = [this.aiming ? 58 : 67, this.aiming ? 57 : 67, 43, 19][this.perspective];
+    const fov = [this.aiming ? 58 : 67, this.aiming ? 57 : 67, 43, opticalFov(this.magnification)][this.perspective];
     if (this.camera.fov !== fov) {
       const next = snap ? fov : T.MathUtils.damp(this.camera.fov, fov, 20, dt);
       this.camera.fov = Math.abs(next - fov) < .04 ? fov : next;
       this.camera.updateProjectionMatrix();
     }
     this.spy.root.visible = this.perspective === 0;
+    this.viewWeapon.visible = !scoped && this.opticalBlend < .22;
     const kick = this.recoil * 3;
     const punch = Math.max(0, 1 - (this.activeClock - this.lastMelee) * 3.5);
     this.spy.animate(this.activeClock, this.speed, this.crouch, this.aiming || this.activeClock - this.lastFire < .48, kick, punch, false, dt);
     this.spy.displayBaton(this.flags.includes('baton') && punch > .03);
     const bob = this.speed * .0022 * motion;
     const stance = this.perspective === 2;
+    const ironSights = stance && this.equipped !== 'scope';
     const reloadProgress = this.reloadAt ? limit((this.activeClock - this.reloadStarted) / (this.reloadAt - this.reloadStarted), 0, 1) : 0;
     const reload = Math.sin(Math.PI * reloadProgress) ** .73;
     const swap = Math.max(0, 1 - (this.activeClock - this.switchAt) / .27) ** 2;
-    this.viewWeapon.position.set(stance ? 0 : .23 - this.aimCamera * .043,
-      (stance ? -.143 : -.27) + Math.sin(this.activeClock * 11) * bob - reload * .17 - swap * .15, -.35 + this.recoil * .65);
+    this.viewWeapon.position.set(ironSights ? 0 : stance ? .17 : .23 - this.aimCamera * .043,
+      (ironSights ? -.143 : stance ? -.29 : -.27) + Math.sin(this.activeClock * 11) * bob - reload * .17 - swap * .15, -.35 + this.recoil * .65);
     this.viewWeapon.rotation.set(-kick - reload * .57 - swap * .26, stance ? 0 : -.055, (stance ? 0 : Math.sin(this.activeClock * 6) * bob) + reload * .20);
   }
   updateHud() {
@@ -999,7 +1197,7 @@ export class Game {
       byId('dangerFill').style.width = danger + '%';
       byId('alertState').textContent = states[this.tier].toUpperCase();
       byId('deckLabel').textContent = deckNames[this.save.deck].toUpperCase();
-      byId('perspective').textContent = cameraNames[this.perspective];
+      byId('perspective').textContent = this.fieldGlass ? 'FIELD GLASS' : this.equipped === 'scope' && this.perspective === 2 ? 'RIFLE READY' : cameraNames[this.perspective];
       const gun = this.equipped, spec = weapons[gun], mag = this.save.mags[gun] ?? 0;
       byId('weapon').textContent = spec.name;
       byId('ammo').innerHTML = '<b>' + String(mag).padStart(2, '0') + '</b><span>/ ' + this.save.reserve[spec.ammo] +
@@ -1018,14 +1216,24 @@ export class Game {
     if (this.activeClock >= this.toastUntil) byId('toast').textContent = '';
     if (this.activeClock >= this.chapterUntil) byId('chapter').hidden = true;
     if (this.activeClock >= this.radioUntil) byId('radio').hidden = true;
-    byId('scope').hidden = this.perspective !== 3;
-    byId('reticle').hidden = this.perspective === 3;
+    const scope = byId('scope');
+    scope.hidden = this.opticalBlend < .018;
+    scope.style.opacity = this.opticalBlend.toFixed(3);
+    scope.classList.toggle('hit', this.activeClock < this.hitFlash);
+    if (this.perspective === 3) {
+      const label = (this.fieldGlass ? 'FIELD GLASS' : 'HERON M7') + ' / ' + this.magnification + '×' + (this.steadyOptics ? ' / STEADY' : '');
+      if (label !== this.opticalHud) {
+        this.opticalHud = label;
+        byId('scopeReadout').textContent = label;
+      }
+    }
+    byId('reticle').hidden = this.perspective === 3 || this.opticalBlend > .32;
     byId('reticle').classList.toggle('hit', this.activeClock < this.hitFlash);
     const stress = this.save.health < 30 ? .19 + Math.sin(this.activeClock * 4.3) * .06 : 0;
     byId('damage').style.opacity = String(Math.max(stress, this.damageFlash * .63));
     this.markers.hidden = true;
-    if (point?.deck === this.save.deck && this.currentRamp < 0 && !this.catwalk) {
-      const spot = new T.Vector3(point.x, heights[point.deck] + (this.save.mission === 0 && !this.save.dead.includes('stern') ? 2.18 : 1.35), point.z);
+    if (point?.deck === this.save.deck && this.currentRamp < 0 && !this.catwalk && this.perspective !== 3) {
+      const spot = new T.Vector3(point.x, heights[point.deck] + 1.35, point.z);
       const offset = spot.clone().sub(this.camera.position);
       const distance = Math.hypot(point.x - this.save.x, point.z - this.save.z);
       if (distance > 2.1 && offset.dot(this.camera.getWorldDirection(new T.Vector3())) > 0) {
@@ -1074,14 +1282,12 @@ export class Game {
     if (this.mode !== 'play' && this.mode !== 'puzzle') return;
     for (const { figure, flag, releaseAt } of this.hostages) {
       const release = releaseAt === undefined ? Infinity : this.activeClock - releaseAt;
-      figure.root.visible = !this.flags.includes(flag) || releaseAt !== undefined;
-      if (!figure.root.visible) continue;
-      figure.ambient = release < 2.1 ? 'release' : releaseAt === undefined ? 'wait' : 'off';
+      figure.ambient = release < 2.1 ? 'release' : !this.flags.includes(flag) ? 'wait' : 'off';
       const dx = this.save.x - figure.root.position.x, dz = this.save.z - figure.root.position.z;
       const near = Math.abs(this.ground - figure.root.position.y) < 2 && Math.hypot(dx, dz) < 4.7;
       const angle = Math.atan2(-dx, -dz) - figure.root.rotation.y;
       figure.turnHead(near ? limit(Math.atan2(Math.sin(angle), Math.cos(angle)), -.72, .72) : Math.sin(this.activeClock * 1.3) * .18);
-      figure.animate(this.activeClock, 0, flag !== 'captain' && releaseAt === undefined, false, 0, 0, false, dt);
+      figure.animate(this.activeClock, 0, flag !== 'captain' && !this.flags.includes(flag), false, 0, 0, false, dt);
     }
     this.impactEffects.update(dt);
     if (this.playing) this.updateInteraction();
@@ -1106,8 +1312,36 @@ export class Game {
     }
     this.updateHud();
   }
+  private animateInterview() {
+    this.interviewDrawAt = this.clock + 1 / 12;
+    const contact = this.hostages.find(item => item.flag === this.interview);
+    if (!contact) return;
+    const { figure } = contact;
+    figure.ambient = 'speak';
+    figure.speech = Math.max(0, 1 - (this.clock - this.interviewReplyAt) * .55);
+    const yaw = Math.atan2(figure.root.position.x - this.save.x, figure.root.position.z - this.save.z);
+    figure.root.rotation.y = yaw;
+    figure.turnHead(0);
+    figure.animate(this.clock, 0, false, false, 0, 0, false, 1 / 12);
+    this.camera.position.copy(figure.root.position);
+    this.camera.position.x -= Math.sin(yaw + .43) * 2.18;
+    this.camera.position.z -= Math.cos(yaw + .43) * 2.18;
+    this.camera.position.y += 1.65;
+    this.focus.copy(figure.root.position).addScaledVector(up, 1.38);
+    const unobstructed = this.world.obstruction(this.focus, this.camera.position, .08);
+    if (unobstructed < 1) this.camera.position.lerp(this.focus, 1 - Math.max(.12, unobstructed - .1));
+    this.camera.lookAt(this.focus);
+    if (innerWidth > 700) this.camera.rotateY(.17);
+    this.camera.fov = 52;
+    this.camera.updateProjectionMatrix();
+    this.spy.root.visible = false;
+  }
   cinematic() {
     const t = this.clock - this.cinematicStart, insertion = this.mode === 'insertion';
+    if (this.camera.fov !== 67) {
+      this.camera.fov = 67;
+      this.camera.updateProjectionMatrix();
+    }
     this.helo.rotor.rotation.y = this.clock * 49;
     this.spy.root.visible = true;
     if (insertion) {
@@ -1133,10 +1367,12 @@ export class Game {
     this.clock += dt;
     const interactive = this.mode === 'play' || this.mode === 'puzzle';
     const cinema = this.mode === 'insertion' || this.mode === 'extraction';
+    const speaking = this.mode === 'interview' && this.clock >= this.interviewDrawAt;
+    if (speaking) this.animateInterview();
     if (this.renderBudget.observe(timestamp, interactive || cinema, this.settings.quality)) this.updateResolution();
     if (interactive) this.simulate(dt);
     if (cinema) this.cinematic();
-    if (interactive || cinema || this.needsRender) {
+    if (interactive || cinema || speaking || this.needsRender) {
       this.needsRender = false;
       this.world.update(this.clock, dt, this.tier, this.settings.quality, this.camera.position, this.flags.includes('disarmed'));
       const range = this.perspective === 3 ? 100 : 46;
@@ -1149,12 +1385,10 @@ export class Game {
         guard.figure.root.visible = close && (guard.spec.deck !== 1 || crewInView)
           && (guard.active || guard.dead && this.save.drops.some(drop => drop[0] === guard.spec.id));
       }
-      for (const { figure, flag, releaseAt } of this.hostages) {
-        figure.root.visible = (flag === 'captain' || crewInView) && (!this.flags.includes(flag) || releaseAt !== undefined);
-      }
+      for (const { figure, flag } of this.hostages) figure.root.visible = flag === 'captain' || crewInView;
       const renderer = this.renderer;
       renderer.render(this.world.scene, this.camera);
-      if (interactive && this.perspective > 0 && this.perspective < 3) {
+      if (interactive && this.perspective > 0 && this.viewWeapon.visible) {
         renderer.clearDepth();
         renderer.autoClear = false;
         renderer.render(this.view, this.viewCamera);

@@ -9,7 +9,7 @@
       content="Dead Freight, a single-player 3D maritime espionage game."
     />
     <link rel="icon" type="image/png" href="/field-mark.png" />
-    <title>Dead Freight</title>
+    <title>Dead Freight V5.2 — Licence to Think</title>
   </head>
   <body>
     <div id="game"></div>
@@ -28,7 +28,10 @@
       <div id="warning"></div>
       <div id="timer" hidden></div>
       <div id="reticle"><i></i><i></i><i></i><i></i></div>
-      <div id="scope" hidden></div>
+      <div id="scope" hidden aria-hidden="true">
+        <div class="optical-ring"><i class="optic-hair"></i><i class="optic-center"></i></div>
+        <div class="optical-label"><strong id="scopeReadout"></strong><small>[ ] / WHEEL ZOOM · X / RMB STEADY</small></div>
+      </div>
       <div id="damage"></div>
       <div id="chapter" role="status" hidden></div>
       <div id="toast" role="status"></div>
@@ -51,7 +54,7 @@
         <div id="ammo"></div>
         <div id="slots"></div>
       </section>
-      <div class="hud-help"><kbd>TAB</kbd> OBJECTIVES <kbd>ESC</kbd> PAUSE</div>
+      <div class="hud-help"><kbd>I</kbd> DOSSIER <kbd>TAB</kbd> OBJECTIVES <kbd>ESC</kbd> PAUSE</div>
     </div>
     <div id="overlay"></div>
     <div id="unsupported" hidden></div>

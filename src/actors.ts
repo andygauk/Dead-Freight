@@ -115,7 +115,8 @@ export class Figure {
   private defeat?: Impact;
   private action?: { started: number; duration: number; kind: 'reload' | 'equip' | 'interact' };
   private weight: number;
-  ambient: 'off' | 'check' | 'radio' | 'wait' | 'release' = 'off';
+  ambient: 'off' | 'check' | 'radio' | 'wait' | 'release' | 'speak' = 'off';
+  speech = 0;
   travelAngle = 0;
   turnLean = 0;
 
@@ -225,13 +226,14 @@ export class Figure {
     const check = this.ambient === 'check' ? idle * (.65 + Math.sin(time * 2.5) * .16) : 0;
     const radio = this.ambient === 'radio' ? idle : 0;
     const wait = this.ambient === 'wait' ? .78 : 0;
+    const speech = this.ambient === 'speak' ? this.speech * (.62 + Math.sin(time * 7) * .32) : 0;
     const release = this.ambient === 'release' ? idle : 0;
     const rig = this.joints;
     if (!rig) {
       this.legs[0].rotation.x = left.forward * 1.55 + crouched * .38;
       this.legs[1].rotation.x = right.forward * 1.55 + crouched * .38;
       this.arms[0].rotation.x = lerp(.12 - sway * .31, 1.05, aim) + reload * .85 + release * .78;
-      this.arms[1].rotation.set(lerp(.24 + sway * .31, 1.45 - kick, aim) + punch + interact, punch * 1.25, -punch - side * jolt * .5);
+      this.arms[1].rotation.set(lerp(.24 + sway * .31, 1.45 - kick, aim) + punch + interact + speech * .42, punch * 1.25, -punch - side * jolt * .5);
       return;
     }
     const ahead = Math.cos(this.travelAngle), across = Math.sin(this.travelAngle);
@@ -245,16 +247,16 @@ export class Figure {
       rig[`foot_${suffix}`].rotation.x = lerp(leg.ankle, .2, fall);
     }
     rig.hips.rotation.y = sway * .13 + Math.sin(this.travelAngle) * moving * .28;
-    rig.chest.rotation.set(breath * .026 + wait * .13 + front * jolt * .31, -rig.hips.rotation.y - sway * .15, side * jolt * .22 + breath * .015);
+    rig.chest.rotation.set(breath * .026 + wait * .13 + speech * .085 + front * jolt * .31, -rig.hips.rotation.y - sway * .15, side * jolt * .22 + breath * .015);
     rig.arm_l.rotation.set(lerp(.18 - sway * .32, 1.11, aim) + reload * .82 + check * .55 + radio * .88 + wait * .46 + release * .67 + jolt * .45 + fall * .87,
       -aim * .45 - reload * .61 - check * .5 - wait * .45, aim * .22 + radio * .7 + side * jolt * .22);
-    rig.arm_r.rotation.set(lerp(.30 + sway * .31, 1.27 - kick, aim) + punch * 1.30 + interact * 1.03 + wait * .51 + jolt * .24 + fall * .49,
+    rig.arm_r.rotation.set(lerp(.30 + sway * .31, 1.27 - kick, aim) + punch * 1.30 + interact * 1.03 + wait * .51 + speech * .54 + jolt * .24 + fall * .49,
       aim * .20 + punch * .85 + wait * .32 - reload * .37, -punch * .57 - fall * .68 - side * jolt * .31);
     rig.fore_l.rotation.set(.16 + aim * .26 + reload * .93 + check * .81 + radio * 1.40 + wait * .51,
       -.26 * aim, 0);
-    rig.fore_r.rotation.x = .10 + aim * (.14 + kick * .4) + punch * .19 + reload * .53 + wait * .64;
+    rig.fore_r.rotation.x = .10 + aim * (.14 + kick * .4) + punch * .19 + reload * .53 + wait * .64 + speech * .66;
     // Keep the visible gaze aligned with perception as the upper body twists.
-    rig.head.rotation.set(wait * -.21 + check * -.22 - front * jolt * .46 + breath * .04,
+    rig.head.rotation.set(speech * .12 + wait * -.21 + check * -.22 - front * jolt * .46 + breath * .04,
       this.head.rotation.y - rig.chest.rotation.y - rig.hips.rotation.y, -side * jolt * .27 + breath * .028);
   }
 }

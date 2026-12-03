@@ -1,3 +1,4 @@
+import { surveyPlate } from './optics';
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { heights, type Deck } from './data';
@@ -457,7 +458,8 @@ export class World {
       if ((row === 1 && lane === 1) || (row === 2 && lane === 3) || (row === 3 && lane === 0)) continue;
       const x = [-8.65, -3.05, 2.7, 8.35][lane], z = -5.5 - row * 10.2;
       this.container(x, z, 3.1, 7.8, palette[(row * 3 + lane) % palette.length]);
-      if ((lane + row) % 3 !== 1) this.container(x, z, 3.05, 7.7, palette[(row + lane + 2) % palette.length], true);
+      const surveyLane = lane === 0 && row === 2;
+      if (!surveyLane && (lane + row) % 3 !== 1) this.container(x, z, 3.05, 7.7, palette[(row + lane + 2) % palette.length], true);
       if (lane === 0 || lane === 3) this.deckLight(x, 1.84, z + 4.04, lane === 0 ? '#efb970' : '#95d1d5', 11);
     }
     this.barrier(0, 2.7, 14.2, .31, 0, 2.62, '#41525d');
@@ -493,6 +495,8 @@ export class World {
     for (let x = -10.7; x < 11; x += 1.1) this.box(x, 12.94, -23.8, .10, .76, .15, '#91683e');
     this.box(2.5, 9.8, -24, .05, 5.5, .05, '#292d30');
     this.box(2.5, 7.1, -24, .41, .42, .49, '#a77646');
+    this.sign('K6  /  GH', surveyPlate.x, surveyPlate.y, surveyPlate.z, 1.0, .23);
+    this.box(surveyPlate.x, 2.2, surveyPlate.z - .085, .12, 4.4, .13, '#725947');
     // An optional cargo catwalk connects adjacent aisles by ladder.
     this.box(-9.75, 3.08, -25.55, 1.7, .18, 5.7, colors.edge);
     this.rail(-10.62, 3.17, -25.55, 5.72);

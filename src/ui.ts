@@ -1,3 +1,4 @@
+import { conclusion } from './case-file';
 import { controls, deckNames, difficulties, missions, type Difficulty, type Settings, type Save } from './data';
 
 export const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id)! as T;
@@ -23,9 +24,9 @@ export function menu(checkpoint: Save | undefined, settings: Settings, sound: bo
   overlay.className = 'main-menu';
   overlay.innerHTML = `<div class="menu-veil"></div><div class="menu-frame">${masthead()}
     <main class="menu-content">
-      <div class="eyebrow operation"><span></span> OPERATION BLACKWATER</div>
+      <div class="eyebrow operation"><span></span> LICENCE TO THINK / V5.2</div>
       <h1>DEAD <span>FREIGHT</span></h1>
-      <p>The MV Blackwater has gone dark. Board the ship, recover the crew, and intercept the cargo.</p>
+      <p>The MV Blackwater has gone dark. Recover the crew and find out why the Blackwater is carrying two ledgers.</p>
       <div class="menu-actions">
         <button class="primary" data-action="new">${resume}<span>New Operation</span></button>
         <button class="outline" data-action="continue" ${checkpoint ? '' : 'disabled'}>${add}<span>Continue Operation</span>${checkpoint ? '' : '<small>NO CHECKPOINT</small>'}</button>
@@ -64,7 +65,7 @@ export function mapScreen(deck: number) {
   overlay.innerHTML = `<section class="panel map-panel"><header><div class="eyebrow">MV BLACKWATER</div><h2>Ship Map</h2></header>
     <div class="deck-tabs">${deckNames.map((name, i) => `<button data-action="deck" data-deck="${i}" class="${i === deck ? 'active' : ''}">${name}</button>`).join('')}</div>
     <div class="chart"><span class="chart-bow">BOW <b>▲</b></span><canvas id="largeMap" width="540" height="480" aria-label="Overhead ship map"></canvas><span class="chart-stern">STERN</span></div>
-    <div class="map-legend"><span><i class="self"></i>You</span><span><i class="target"></i>Objective</span><span><i class="ally"></i>Crew</span><span><i class="threat"></i>Tracked signal</span></div>
+    <div class="map-legend"><span><i class="self"></i>You</span><span><i class="target"></i>Objective</span><span><i class="ally"></i>Crew</span><span><i class="threat"></i>Tracked signal</span><span><i class="intelligence"></i>Intel station</span></div>
     <div id="mapIntel"></div><button class="outline back" data-action="resume">Close Map <kbd>M</kbd></button></section>`;
 }
 export function logScreen(save: Save, objective: string, hint: string) {
@@ -80,18 +81,19 @@ export function clock(time: number) {
   return `${Math.floor(Math.max(0, time) / 60).toString().padStart(2, '0')}:${(Math.floor(Math.max(0, time)) % 60).toString().padStart(2, '0')}`;
 }
 export function results(save: Save) {
+  const outcome = conclusion(save.caseFile, save.flags);
   const s = save.stats, accuracy = s.shots ? Math.round(s.hits / s.shots * 100) : 0;
   const score = 100 - save.danger * .55 + s.optional * 3 + Math.min(s.intel, 6) * 1.5 + save.health * .08 - s.shots * .10;
   const rating = score >= 98 ? 'Ghost' : score >= 83 ? 'Specialist' : score >= 66 ? 'Operative' : 'Survivor';
   const rows = [['Completion time', clock(s.seconds)], ['Enemies defeated', s.kills], ['Crew rescued', s.rescues], ['Intelligence collected', s.intel], ['Shots fired', s.shots], ['Accuracy', accuracy + '%'], ['Final danger', Math.round(save.danger) + '%'], ['Optional objectives', s.optional]];
   const chart = deckNames.map((deck, i) => `<figure><canvas id="debrief-${i}" width="150" height="136" role="img" aria-label="${deck} coverage"></canvas><figcaption>${deck}</figcaption></figure>`).join('');
-  screen('EXTRACTION CONFIRMED', 'Operation Complete', `<div class="rating"><span>PERFORMANCE RATING</span><strong>${rating}</strong></div><dl class="report">${rows.map(([key, value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl><section class="debrief"><h3>Decks explored</h3><div>${chart}</div></section><button class="primary" data-action="menu">Main Menu</button>`, '');
+  screen('EXTRACTION CONFIRMED', 'Operation Complete', `<section class="case-outcome"><h3>${outcome.title}</h3><p>${outcome.body}</p></section><div class="rating"><span>PERFORMANCE RATING</span><strong>${rating}</strong></div><dl class="report">${rows.map(([key, value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl><section class="debrief"><h3>Decks explored</h3><div>${chart}</div></section><button class="primary" data-action="menu">Main Menu</button>`, '');
 }
 export const glyphs = ['◆', '●', '▲', '✦'];
 export function puzzleScreen(pattern: number[], progress: number, time: number, error: boolean) {
   overlay.className = 'modal-overlay puzzle-overlay';
   overlay.innerHTML = `<section class="panel puzzle-panel"><div class="eyebrow">CONTAINER CR–07</div><h2>Signal Interlock</h2>
-    <p class="panel-note">Repeat the reference sequence to isolate the device.</p>
+    <p class="panel-note">Repeat the reference sequence to isolate the device. Select a symbol or press <kbd>1</kbd>–<kbd>4</kbd>.</p>
     <div class="puzzle-status"><span id="puzzleTime">${clock(time)}</span><span>${error ? 'SEQUENCE RESET' : progress + ' / ' + pattern.length + ' MATCHED'}</span></div>
     <div class="glyphs reference">${pattern.map((g, i) => `<span class="glyph-${g} ${i < progress ? 'matched' : ''}">${glyphs[g]}</span>`).join('')}</div>
     <div class="glyphs">${glyphs.map((g, i) => `<button class="glyph-${i}" data-action="glyph" data-glyph="${i}" aria-label="${['Diamond', 'Circle', 'Triangle', 'Star'][i]}">${g}</button>`).join('')}</div>

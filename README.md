@@ -1,22 +1,18 @@
 # Dead Freight
 
-**A single-player 3D stealth game aboard a hijacked cargo ship.**
+**A single-player 3D espionage adventure aboard a hijacked cargo ship.**
 
-[Play Dead Freight](https://andygauk.github.io/Dead-Freight/) · [Release history](https://github.com/andygauk/Dead-Freight/releases) · [MIT licence](LICENSE)
+[Published edition](https://andygauk.github.io/Dead-Freight/) · [Release history](https://github.com/andygauk/Dead-Freight/releases) · [MIT licence](LICENSE)
 
 ![The operative stands on the rain-swept stern of the MV Blackwater](docs/screenshots/v4/stern.webp)
 
-V4 brings new rigged characters, directional reactions, North Atlantic weather and a danger-responsive soundscape to the five-mission campaign. The [V4 development report](docs/V4.md) includes a visual comparison with V3 and the test results.
+V5.2, **Licence to Think**, sends you aboard the MV Blackwater to rescue its crew and find out why its public ledger lists twelve fewer people than the galley feeds. Compare records in the field, question rescued crew, and use the field glass to verify cargo from a distance. The evidence you bring to the bow determines which handoffs are available.
 
-Board the MV Blackwater, recover the crew, and track a suspicious container through five linked missions. Noise, sightings, and discovered bodies raise a persistent danger level. Guards investigate, search, coordinate, and bring in reinforcements as the situation escalates.
-
-| Stern insertion | Blackwater guard |
-| --- | --- |
-| ![Third-person view of the boarding deck with objective, map, and weapon indicators](docs/screenshots/stern-insertion.webp) | ![A rigged mercenary scans the deck beneath the Blackwater sign](docs/screenshots/blackwater-guard.webp) |
+Noise, sightings, and discovered bodies still raise the danger level. The stern patrol’s spare radio gives you a way into the ship without attacking him. See the [V5 development report](docs/V5.md) for the new systems, scope comparisons, and test results. The [V4 report](docs/V4.md) documents the previous release.
 
 ## Play
 
-Open [Dead Freight](https://andygauk.github.io/Dead-Freight/) in a desktop browser with WebGL 2. Select **New Operation** and click the play area when prompted to capture the mouse. If the browser blocks mouse capture, select **Use Keyboard Camera** on the pause screen. Saves live in the current browser. Balanced and High adjust render resolution when frame times rise. Low disables rain, searchlights, and dynamic shadows. The Camera motion setting controls optional camera roll and first-person head bob and defaults to zero when your system requests reduced motion.
+Open the standalone HTML or the locally served static build in a desktop browser with WebGL 2. Select **New Operation** and click the play area when prompted to capture the mouse. If the browser blocks mouse capture, select **Use Keyboard Camera** on the pause screen. Saves live in the current browser and origin. Use the same browser and file location when continuing a standalone game. V5.2 can resume V4 and V5 checkpoints available to the same origin. Balanced and High adjust render resolution when frame times rise. Low disables rain, searchlights, and dynamic shadows. The Camera motion setting controls optional camera roll and first-person head bob and defaults to zero when your system requests reduced motion.
 
 | Action | Control |
 | --- | --- |
@@ -27,7 +23,9 @@ Open [Dead Freight](https://andygauk.github.io/Dead-Freight/) in a desktop brows
 | Sprint / crouch | Shift / Ctrl |
 | Interact / melee / reload | E / F / R |
 | Select weapon | 1–4 |
-| Ship map / mission log | M / Tab |
+| Ship map / mission log / dossier | M / Tab / I |
+| Field glass | G after recovering a patrol radio |
+| Optical zoom / steady optics | `[` and `]` or mouse wheel / X or right click |
 | Pause or release the mouse | Esc |
 
 ## Develop locally
@@ -47,7 +45,7 @@ npm test
 npm run build
 ```
 
-Set `CHROME_BIN` to use an existing Chromium installation. The browser playthrough covers all five missions, pointer capture, arrow-key aiming, guard perception, hit reactions, checkpoint recovery, and the exploration debrief. The static build is written to `dist/`. GitHub Actions tests and deploys changes from `main` to GitHub Pages.
+Set `CHROME_BIN` to use an existing Chromium installation. The Chromium suite covers all five missions, both outcomes, a shot-free completion with patrol AI active, input and optics, guard escalation, device timing, and V4 checkpoint migration. Run `DEAD_FREIGHT_LIVE=0 npm test` to exercise the live relay at low alert with the same route. The static build is written to `dist/`. GitHub Actions tests and deploys changes from `main` to GitHub Pages.
 
 ## Project layout
 
@@ -59,6 +57,8 @@ Set `CHROME_BIN` to use an existing Chromium installation. The browser playthrou
 
 | Release | Highlights |
 | --- | --- |
+| v5.0.0 | Intelligence dossier, crew conversations, cargo corroboration, field glass, and alternate handoffs |
+| v4.0.0 | Skinned character roles, ship weather, danger-responsive audio, and visual debrief |
 | [v3.0.0](https://github.com/andygauk/Dead-Freight/releases/tag/v3.0.0) | Arrow-key aiming, an editable Blender guard rig, guard perception driven by head turns, and GitHub Pages deployment |
 | [v2.0.0](https://github.com/andygauk/Dead-Freight/releases/tag/v2.0.0) | Improved lighting and materials, adaptive render resolution, raw mouse input, and pointer-capture recovery |
 | [v1.0.0](https://github.com/andygauk/Dead-Freight/releases/tag/v1.0.0) | Five-mission campaign, escalating danger, checkpoint saves, and a timed extraction |

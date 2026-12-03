@@ -1,3 +1,4 @@
+import { caseNotes } from './case-file';
 import type { Deck, Save } from './data';
 import type { World } from './world';
 import type { Guard } from './actors';
@@ -7,8 +8,8 @@ export const rooms: (Point & { name: string; reveal?: string })[] = [
   { x: 0, z: 32, deck: 0, name: 'Stern' }, { x: -10.4, z: 26, deck: 0, name: 'Crew stairs' },
   { x: 10.4, z: 22, deck: 0, name: 'Bridge stairs', reveal: 'crew' },
   { x: 0, z: -12, deck: 0, name: 'Container deck', reveal: 'captain' },
-  { x: 0, z: -34, deck: 0, name: 'Bay 06', reveal: 'manifest' },
-  { x: 7, z: -49, deck: 0, name: 'CR–07', reveal: 'seal' },
+  { x: 0, z: -34, deck: 0, name: 'Forward cargo lanes' },
+  { x: 7, z: -49, deck: 0, name: 'Bay 06 · CR–07', reveal: 'restricted' },
   { x: 0, z: -57, deck: 0, name: 'Extraction', reveal: 'disarmed' },
   { x: -4.9, z: 24.7, deck: 1, name: 'Galley' }, { x: 5.4, z: 23.9, deck: 1, name: 'Quarters', reveal: 'diagram' },
   { x: 0, z: 8.5, deck: 1, name: 'Brig', reveal: 'crew' }, { x: -4.8, z: 6.3, deck: 1, name: 'Storage', reveal: 'diagram' },
@@ -88,6 +89,7 @@ export function paintMap(canvas: HTMLCanvasElement, world: World, save: Save, de
     }
   };
   dots(signals, '#f57e65', mini ? 2 : 3.5);
+  if (!mini && !debrief) dots(caseNotes(save.caseFile, save.flags, save.mission).pins, '#c4a5df', 3);
   const rescued: Point[] = [];
   if (flags.has('crew')) rescued.push({ x: .3, z: 8.5, deck: 1 });
   if (flags.has('crew2')) rescued.push({ x: 5.7, z: 25.3, deck: 1 });

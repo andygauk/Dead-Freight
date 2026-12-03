@@ -24,6 +24,10 @@ export function prop(world: World, x: number, z: number, deck: Deck, name: strin
     case 'ammo':
       g.add(mesh(.33, .135, .22, '#5c6655'), mesh(.30, .042, .19, '#8c9470', 0, .073), mesh(.16, .005, .1, '#d6be80', 0, .098));
       break;
+    case 'terminal':
+      g.add(mesh(.52, .105, .40, '#25383e'), mesh(.47, .29, .08, '#38525b', 0, .16, -.13),
+        mesh(.37, .19, .016, '#87c7b2', 0, .17, -.08, .60), mesh(.31, .026, .13, '#788d89', 0, .065, .08));
+      break;
     case 'signal':
       g.add(mesh(.47, .84, .47, '#263c45', 0, .28), mesh(.73, .29, .60, '#53696e', 0, .68), mesh(.50, .023, .39, '#bb6f4b', 0, .837, .006, .85));
       for (let i = 0; i < 4; i++) g.add(mesh(.08, .022, .08, ['#76cdb9', '#d67c69', '#d1b06c', '#9ba9db'][i], -.16 + i * .106, .854, .04, .9));
