@@ -441,9 +441,7 @@ export class Game {
   }
   private showBriefing() {
     this.pauseFor('briefing');
-    const track = ui.briefingScreen();
-    if (!track) return;
-    this.briefingAudio = track;
+    const track = this.briefingAudio = ui.briefingScreen();
     track.volume = this.settings.volume;
     track.muted = !this.audio.audioEnabled;
     const error = overlay.querySelector<HTMLElement>('.briefing-error')!;

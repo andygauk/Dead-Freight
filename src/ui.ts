@@ -1,3 +1,4 @@
+import briefingAudio from './assets/control-briefing.mp3?url';
 import { conclusion } from './case-file';
 import { controls, deckNames, difficulties, missions, type Difficulty, type Settings, type Save } from './data';
 
@@ -10,7 +11,6 @@ const gear = icon('<path d="M4 7h16M4 12h16M4 17h16"/><path d="M8 5v4m8 1v4m-6 1
 const keyboard = icon('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M6 10h1m3 0h1m3 0h1m3 0h1M6 14h1m3 0h4m3 0h1"/>', 17);
 const add = icon('<path d="M9 12h6m-3-3v6"/><circle cx="12" cy="12" r="8"/>', 18);
 const resume = icon('<path d="M9 6v12l9-6z"/>', 17);
-const briefingAudio = import.meta.glob<string>('./assets/control-briefing.mp3', { eager: true, import: 'default', query: '?url' })['./assets/control-briefing.mp3'];
 const briefingTranscript = [
   'This is Control. Three hours ago, the Blackwater stopped answering. Its last message came from the crew: “There are people aboard who aren’t on the ship’s list.”',
   'We lost contact before they could tell us more. Find the crew and work out who the ship is hiding.',
@@ -53,12 +53,13 @@ export function briefingScreen() {
     <div class="briefing-content">
       <header><p class="eyebrow">INCOMING TRANSMISSION / CONTROL</p><h2 id="briefing-title" tabindex="-1">Mission Briefing</h2></header>
       <div class="briefing-transcript" role="group" aria-label="Briefing transcript">${briefingTranscript.map(line => `<p>${line}</p>`).join('')}</div>
-      ${briefingAudio ? `<audio controls preload="metadata" src="${briefingAudio}" aria-label="Control’s briefing"></audio><p class="briefing-error" role="status" hidden>Briefing audio is unavailable. You can read the transcript and proceed to insertion.</p>` : ''}
+      <audio controls preload="metadata" src="${briefingAudio}" aria-label="Control’s briefing"></audio>
+      <p class="briefing-error" role="status" hidden>Briefing audio is unavailable. You can read the transcript and proceed to insertion.</p>
       <div class="briefing-actions"><button class="primary" data-action="insert">${resume}<span>Begin Insertion</span></button><button class="outline" data-action="menu">Main Menu</button></div>
     </div>
   </section>`;
   byId('briefing-title').focus({ preventScroll: true });
-  return overlay.querySelector('audio');
+  return overlay.querySelector('audio')!;
 }
 export function screen(kicker: string, title: string, inner: string, returnAction = 'back', returnLabel = 'Back') {
   overlay.className = 'modal-overlay';

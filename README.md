@@ -12,7 +12,7 @@ Noise, sightings, and discovered bodies still raise the danger level. The stern 
 
 ## Play
 
-Open the standalone HTML or the locally served static build in a desktop browser with WebGL 2. Select **New Operation** and click the play area when prompted to capture the mouse. If the browser blocks mouse capture, select **Use Keyboard Camera** on the pause screen. Saves live in the current browser and origin. Use the same browser and file location when continuing a standalone game. V5.2 can resume V4 and V5 checkpoints available to the same origin. Balanced and High adjust render resolution when frame times rise. Low disables rain, searchlights, and dynamic shadows. The Camera motion setting controls optional camera roll and first-person head bob and defaults to zero when your system requests reduced motion.
+Open the standalone HTML or the locally served static build in a desktop browser with WebGL 2. Select **New Operation** to hear Control’s briefing or read the transcript. Choose **Begin Insertion** whenever you’re ready. If the browser blocks mouse capture, select **Use Keyboard Camera** on the pause screen. Saves live in the current browser and origin. Use the same browser and file location when continuing a standalone game. V5.2 can resume V4 and V5 checkpoints available to the same origin. Balanced and High adjust render resolution when frame times rise. Low disables rain, searchlights, and dynamic shadows. The Camera motion setting controls optional camera roll and first-person head bob and defaults to zero when your system requests reduced motion.
 
 | Action | Control |
 | --- | --- |
