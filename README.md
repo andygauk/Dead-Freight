@@ -6,7 +6,7 @@
 
 ![The operative stands on the rain-swept stern of the MV Blackwater](docs/screenshots/v4/stern.webp)
 
-V5.2, **Licence to Think**, sends you aboard the MV Blackwater to rescue its crew and find out why its public ledger lists twelve fewer people than the galley feeds. Compare records in the field, question rescued crew, and use the field glass to verify cargo from a distance. The evidence you bring to the bow determines which handoffs are available.
+V5.2, **Licence to Think**, sends you aboard the MV Blackwater to rescue its crew and find out what happened to twelve passengers missing from the official roll. Open the case board with **I** to see which clues fit together and what you still need. Compare records in the field, question rescued crew, and use the field glass to verify cargo from a distance. The proof you bring to the bow determines which handoffs are available.
 
 Noise, sightings, and discovered bodies still raise the danger level. The stern patrol’s spare radio gives you a way into the ship without attacking him. See the [V5 development report](docs/V5.md) for the new systems, scope comparisons, and test results. The [V4 report](docs/V4.md) documents the previous release.
 
@@ -23,7 +23,7 @@ Open the standalone HTML or the locally served static build in a desktop browser
 | Sprint / crouch | Shift / Ctrl |
 | Interact / melee / reload | E / F / R |
 | Select weapon | 1–4 |
-| Ship map / mission log / dossier | M / Tab / I |
+| Ship map / mission log / case board | M / Tab / I |
 | Field glass | G after recovering a patrol radio |
 | Optical zoom / steady optics | `[` and `]` or mouse wheel / X or right click |
 | Pause or release the mouse | Esc |

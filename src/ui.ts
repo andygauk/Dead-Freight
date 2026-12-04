@@ -26,7 +26,7 @@ export function menu(checkpoint: Save | undefined, settings: Settings, sound: bo
     <main class="menu-content">
       <div class="eyebrow operation"><span></span> LICENCE TO THINK / V5.2</div>
       <h1>DEAD <span>FREIGHT</span></h1>
-      <p>The MV Blackwater has gone dark. Recover the crew and find out why the Blackwater is carrying two ledgers.</p>
+      <p>The MV Blackwater has gone dark. Rescue its crew and find out why someone is hiding passengers from the ship’s records.</p>
       <div class="menu-actions">
         <button class="primary" data-action="new">${resume}<span>New Operation</span></button>
         <button class="outline" data-action="continue" ${checkpoint ? '' : 'disabled'}>${add}<span>Continue Operation</span>${checkpoint ? '' : '<small>NO CHECKPOINT</small>'}</button>

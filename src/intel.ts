@@ -1,4 +1,4 @@
-import { caseNotes } from './case-file';
+import { casePins } from './case-file';
 import type { Deck, Save } from './data';
 import type { World } from './world';
 import type { Guard } from './actors';
@@ -89,7 +89,7 @@ export function paintMap(canvas: HTMLCanvasElement, world: World, save: Save, de
     }
   };
   dots(signals, '#f57e65', mini ? 2 : 3.5);
-  if (!mini && !debrief) dots(caseNotes(save.caseFile, save.flags, save.mission).pins, '#c4a5df', 3);
+  if (!mini && !debrief) dots(casePins(save.caseFile, save.mission, save.danger >= 60), '#c4a5df', 3);
   const rescued: Point[] = [];
   if (flags.has('crew')) rescued.push({ x: .3, z: 8.5, deck: 1 });
   if (flags.has('crew2')) rescued.push({ x: 5.7, z: 25.3, deck: 1 });

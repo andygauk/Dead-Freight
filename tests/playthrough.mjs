@@ -235,6 +235,10 @@ try {
     const choice = value => click(`[data-action="case-choice"][data-value="${value}"]`);
     const question = id => click(`[data-action="question"][data-value="${id}"]`);
     g.keyboardCamera = true;
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI' }));
+    check(document.querySelector('.case-clues').textContent.includes('Missing · Patrol radio intercept'), 'Opening case board identifies the first missing clue');
+    check(document.querySelectorAll('.case-question').length === 1, 'Later questions follow discoveries');
+    closeCase();
     const guard = g.guardList[0];
     if (quiet) {
       go(-5.52, 34.3, 'port locker');
@@ -367,8 +371,9 @@ try {
       } else check(document.querySelector('.case-locked').textContent.includes('Lockdown'), 'Lockdown cuts the live relay only');
       closeCase();
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI' }));
+      check(document.querySelector('.case-board').textContent.includes('A public handoff is available'), 'Case board recognizes corroboration from either proof route');
       click('[data-action="case-tab"][data-value="1"]');
-      check(document.querySelector('.case-links').textContent.includes('where it led'), 'Dossier connects independent sources');
+      check(document.querySelector('.case-links').textContent.includes('hidden chart shows where the ship was going'), 'Dossier connects independent sources');
       click('[data-action="case-tab"][data-value="2"]');
       check(document.querySelector('.case-body').textContent.includes('Can I put your account on the record?'), 'Dossier retains interview transcript');
       closeCase();
@@ -421,6 +426,11 @@ try {
     }
     go(-10.66, -26.44, 'seal record');
     interact('seal', -10.76, -27.8);
+    check(document.querySelector('.evidence-use').textContent.includes('marked for recall'), 'The clue explains what it contributes to the match');
+    click('[data-action="open-case"]');
+    check(document.querySelector('.case-clues').textContent.includes('Both cargo records are filed.'), 'The clue opens its question with both pieces ready');
+    click('[data-action="case-piece"][data-value="route"]');
+    check(document.querySelector('.case-clues').textContent.includes('Verify the route for a public handoff'), 'The destination question shows its own proof requirements');
     closeCase();
     check(g.save.mission === 3 && !g.timing, 'Raw records leave time to investigate');
     if (!quiet) window.cargoRecord = structuredClone(g.checkpoint);
@@ -641,7 +651,8 @@ try {
   await page.getByRole('button', { name: /Evidence/ }).click();
   await page.getByText('Public cargo manifest').waitFor();
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('dead-freight.checkpoint.v1')).version), 1);
-  await page.getByRole('button', { name: /Briefing/ }).click();
+  await page.getByRole('button', { name: 'Case Board' }).click();
+  await page.getByText('Missing · Handwritten seal card', { exact: true }).waitFor();
   await page.getByRole('dialog').getByText('Find the handwritten seal card in the port cargo aisle.', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Open ship map' }).click();
   assert.match(await page.locator('#mapIntel').textContent(), /Intel stations.*Handwritten seal card/);
@@ -656,7 +667,7 @@ try {
 
   await continueCheckpoint(recovery.cargo);
   await page.keyboard.press('i');
-  await page.getByRole('heading', { name: 'Verify the recalled consignment' }).waitFor();
+  await page.getByRole('heading', { name: 'Identify the container' }).waitFor();
   await page.getByText('Both cargo records are filed.', { exact: false }).waitFor();
   await page.getByRole('button', { name: /Evidence/ }).click();
   await page.getByText('Public cargo manifest', { exact: true }).waitFor();
@@ -686,7 +697,7 @@ try {
   await page.keyboard.press('i');
   await page.getByRole('heading', { name: 'Reach extraction' }).waitFor();
   await page.getByRole('button', { name: /Evidence/ }).click();
-  await page.getByText('Undertow isolated', { exact: true }).waitFor();
+  await page.getByText('Passenger list recovered', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log('Passed both extraction outcomes, cargo and device checkpoint reloads, timer recovery, guard escalation, and optics.', { combat: result, observation: quiet });
 } finally {

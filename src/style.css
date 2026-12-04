@@ -1250,7 +1250,6 @@ kbd {
   text-transform: uppercase;
 }
 .case-tabs button:hover, .case-tabs button[aria-pressed="true"] { color: #d7f0e9; border-bottom-color: #80c5b5; }
-.case-tabs span { color: #b3d7d2; font-size: .68rem; font-variant-numeric: tabular-nums; }
 .case-body, .case-footer { padding: 20px clamp(18px, 4vw, 38px); }
 .case-body { display: grid; align-content: start; overflow: auto; min-height: 0; gap: 18px; }
 .case-header, .case-tabs, .case-footer { flex: 0 0 auto; }
@@ -1263,12 +1262,41 @@ kbd {
 .case-body p, .case-body li, .case-body blockquote { line-height: 1.48; }
 .case-mission { border-left: 3px solid #d89067; padding: .7rem 1rem; background: #21353d; }
 .case-mission h3 { font-size: 1.8rem; margin: .25rem 0; }
-.case-columns { display: grid; grid-template-columns: 1.35fr 1fr; gap: 26px; }
+.case-board { display: grid; gap: 8px; }
+.case-questions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
+.case-question {
+  display: grid;
+  align-content: start;
+  gap: .35rem;
+  padding: .65rem .75rem .8rem;
+  background: #122731;
+  border: 1px solid #3c5c65;
+  border-bottom: 2px solid #3c5c65;
+  text-align: left;
+}
+.case-question:hover, .case-question[aria-pressed="true"] { background: #1b3740; border-bottom-color: #8dcec2; }
+.case-question strong { color: #e6f1ee; font: 700 1.3rem/1.06 var(--display); }
+.case-status { color: #b1ddd3; font: 500 .69rem/1.25 var(--mono); text-transform: uppercase; }
+.case-finding { color: #b9d0d2; font-size: .93rem; }
+.case-clues { display: grid; gap: 7px; padding: .75rem .85rem .9rem; background: #122731; border: 1px solid #3c5c65; }
+.case-clues h4 { margin: .5rem 0 0; color: #d7e9e5; font-weight: 600; }
+.case-clues .case-record, .case-station-sources .case-record { margin: 0; }
+.case-body .case-missing {
+  display: grid;
+  gap: .12rem;
+  padding: .5rem .75rem;
+  color: #d9c8b7;
+  background: #1c292d;
+  border: 1px dashed #806c58;
+}
+.case-missing strong { color: #f0ba92; font-weight: 600; }
+.case-optional { color: #b0c8ce; font-size: .91rem; }
+.case-station-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 8px; }
 .case-list { margin: 0; padding: 0; list-style: none; }
 .case-list li { padding: .5rem 0; border-top: 1px solid #2d4a54; color: #c4d6da; }
 .case-list small { display: block; color: #9dcac6; font: 500 .71rem/1.5 var(--mono); margin-top: .3rem; }
 .case-links { padding: .85rem 1rem; background: #173039; border-left: 3px solid #61a796; }
-.case-footer { border-top: 1px solid #33535e; background: #132630; }
+.case-footer { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; border-top: 1px solid #33535e; background: #132630; }
 .case-footer .outline { width: auto; min-height: 38px; padding: 0 16px; gap: 12px; }
 .case-text-button {
   padding: .3rem 0;
@@ -1284,6 +1312,8 @@ kbd {
 .case-record summary span { color: #a5c4c8; font: 500 .65rem var(--mono); display: block; margin: .2rem 0; }
 .case-record summary strong { color: #deecea; font-weight: 600; }
 .case-record p { padding: .45rem 0 0; }
+.evidence-copy { white-space: pre-line; }
+.case-body .evidence-use { color: #acd2cb; }
 .case-person .eyebrow, .case-body .eyebrow { color: #a2d2cb; }
 .case-person h3 { margin-top: .35rem; }
 .case-person p { margin-bottom: .5rem; }
@@ -1341,8 +1371,14 @@ kbd {
 .case-outcome { padding: .85rem 1rem; margin: 0 0 1rem; background: #1b343c; border-left: 3px solid #77b7a9; }
 .case-outcome p { margin: 0; line-height: 1.4; }
 .map-legend .intelligence { background: #c4a5df; }
+@media (max-height: 720px) {
+  .case-header { padding-block: 14px 12px; }
+  .case-header h2 { font-size: clamp(2rem, 5vw, 3.2rem); }
+  .case-body, .case-footer { padding-block: 12px; }
+  .case-body { gap: 12px; }
+}
 @media (max-width: 700px) {
-  .case-columns { grid-template-columns: 1fr; gap: 16px; }
+  .case-station-sources { grid-template-columns: 1fr; }
   .interview-overlay { place-items: end center; padding: 10px; }
   .interview-overlay .case-panel { width: 100%; max-height: 62vh; }
   .camera-frames { grid-template-columns: 1fr; }

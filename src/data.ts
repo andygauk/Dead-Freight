@@ -7,8 +7,8 @@ export const missions = [
   { name: 'Insertion', objective: 'Recover a patrol radio', hint: 'A spare sits by the port side of the landing ring. Avoid the patrol or recover his set.', checkpoint: [0, 34, 0] },
   { name: 'Below Deck', objective: 'Find the detained crew', hint: 'Follow the amber lights down the port stair.', checkpoint: [-10.8, 32, 0] },
   { name: 'Rescue the Captain', objective: 'Secure the captain on the bridge', hint: 'Return to the stern and take the starboard stair.', checkpoint: [9.9, 26, 0] },
-  { name: 'The Cargo Maze', objective: 'Identify the suspect container', hint: 'Compare the manifest and the seal record at the cargo tally station.', checkpoint: [10, 4.8, 0] },
-  { name: 'Dead Freight', objective: 'Deactivate the device', hint: 'Open the restricted gate and find the marked container.', checkpoint: [7.7, -39, 0] },
+  { name: 'The Cargo Maze', objective: 'Identify the container', hint: 'Match the seal code to a container number at the port tally station.', checkpoint: [10, 4.8, 0] },
+  { name: 'Dead Freight', objective: 'Shut down the machine', hint: 'Open the forward gate and reach the control panel in CR–07.', checkpoint: [7.7, -39, 0] },
 ] as const;
 
 export const weapons = {
@@ -71,6 +71,6 @@ export const controls = [
   ['W A S D', 'Move'], ['Mouse / ↑ ↓ ← →', 'Look and aim'], ['Left mouse', 'Fire'],
   ['Right mouse', 'Steady aim'], ['SPACE', 'Cycle perspective'], ['SHIFT', 'Sprint'], ['CTRL', 'Crouch'],
   ['E', 'Interact'], ['F', 'Melee'], ['R', 'Reload'], ['1–4', 'Select weapon'], ['M', 'Ship map'],
-  ['TAB', 'Mission log'], ['I', 'Intelligence dossier'], ['G', 'Field glass'],
+  ['TAB', 'Mission log'], ['I', 'Investigation case board'], ['G', 'Field glass'],
   ['[ ] / Mouse wheel', 'Optical magnification'], ['X', 'Steady optics'], ['ESC', 'Pause'],
 ];

@@ -20,7 +20,7 @@ import * as ui from './ui';
 import { RenderBudget } from './render-budget';
 import { loadCharacter, type CharacterRole } from './character-assets';
 import { ImpactEffects } from './impact-effects';
-import { canPublish, caseLocations, caseNotes, people as contacts, questions, type EvidenceId, type Person } from './case-file';
+import { canPublish, caseLocations, casePins, evidence, people as contacts, questions, type EvidenceId, type Person } from './case-file';
 import * as field from './case-ui';
 import { magnifications, opticalFov, surveyPlate } from './optics';
 
@@ -249,7 +249,7 @@ export class Game {
           else this.perspective = (this.perspective + 1) % (this.equipped === 'scope' ? 4 : 3);
           this.updateCamera(0);
           break;
-        case 'KeyI': this.showDossier('Briefing'); break;
+        case 'KeyI': this.showDossier('Case Board'); break;
         case 'KeyG': this.toggleGlass(); break;
         case 'BracketLeft': this.changeZoom(-1); break;
         case 'BracketRight': this.changeZoom(1); break;
@@ -258,7 +258,7 @@ export class Game {
           this.updateInteraction();
           if (this.surveyReady) {
             this.recordEvidence('inspection', { optional: true });
-            this.comms('CONTROL: K6 and a Greyhaven monogram. Same consignment, second source.');
+            this.comms('CONTROL: The hoist plate gives you a second way to check the seal code.');
             this.showDocument('inspection');
           } else if (this.interaction?.available()) {
             this.spy.perform('interact', this.activeClock, .39);
@@ -301,8 +301,13 @@ export class Game {
         case 'audio': this.audio.start(this.settings.volume); this.audio.active(!this.audio.audioEnabled, this.settings.volume); this.showMenu(); break;
         case 'deck': this.showMap(Number(button.dataset.deck) as Deck); break;
         case 'glyph': this.glyph(Number(button.dataset.glyph)); break;
-        case 'case-tab': this.showDossier(field.tabs[Number(button.dataset.value)] ?? 'Briefing'); break;
-        case 'open-case': this.showDossier('Evidence'); break;
+        case 'case-tab': this.showDossier(field.tabs[Number(button.dataset.value)] ?? 'Case Board'); break;
+        case 'case-piece':
+        case 'open-case': {
+          const id = button.dataset.value as EvidenceId;
+          this.showDossier(id === 'plans' ? 'Evidence' : 'Case Board', id);
+          break;
+        }
         case 'case-map': this.showMap(this.save.deck); break;
         case 'case-choice': this.chooseAtStation(Number(button.dataset.value)); break;
         case 'question': this.ask(button.dataset.value ?? ''); break;
@@ -388,8 +393,8 @@ export class Game {
     if (this.flags.includes('manifest')) notes.push('Cargo manifest filed');
     if (this.flags.includes('seal')) notes.push('Seal card filed');
     if (this.save.caseFile.evidence.includes('match')) notes.push('Bay 06 · CR–07 verified');
-    const casePins = caseNotes(this.save.caseFile, this.flags, this.save.mission, this.save.danger).pins.filter(pin => pin.deck === deck);
-    if (casePins.length) notes.push('Intel stations · ' + casePins.map(pin => pin.label).join(', '));
+    const stations = casePins(this.save.caseFile, this.save.mission, this.tier >= 3).filter(pin => pin.deck === deck);
+    if (stations.length) notes.push('Intel stations · ' + stations.map(pin => pin.label).join(', '));
     byId('mapIntel').textContent = notes.join('  /  ') || 'Explore the ship to reveal its layout.';
   }
   resume(keyboardCamera = this.keyboardCamera) {
@@ -560,7 +565,7 @@ export class Game {
       () => this.save.mission === 0, prop(this.world, spareRadio.x, spareRadio.z, spareRadio.deck, 'radio', 1.03));
     collect('dressing', 'Take crew dressing kit', 3.04, 20.1, 1, 'medical', .30, () => {
       this.persist();
-      this.toast('Crew dressing acquired · Bring it to Mara');
+      this.toast('Dressing acquired · Bring it to the deckhand');
     }, () => this.save.mission >= 1 && !this.flags.includes('crewAid'));
     const document = (flag: string, source: EvidenceId, text: string, x: number, z: number, deck: Deck, lift: number,
       mission: number, optional = true, style = 'intel') =>
@@ -573,15 +578,15 @@ export class Game {
       this.item({ id, text, x, z, deck, model: prop(this.world, x, z, deck, 'terminal', lift),
         available: () => this.save.mission >= mission, act: () => this.openStation(id) });
     };
-    document('watchBoard', 'roster', 'Compare galley watch board', caseLocations.roster.x, caseLocations.roster.z, 1, .84, 1);
-    document('routeDrawer', 'route', 'Read second navigation chart', caseLocations.route.x, caseLocations.route.z, 2, .85, 2);
-    document('channelCard', 'codes', 'Read dead-letter channel card', caseLocations.codes.x, caseLocations.codes.z, 1, 1.07, 1);
+    document('watchBoard', 'roster', 'Read galley meal tally', caseLocations.roster.x, caseLocations.roster.z, 1, .84, 1);
+    document('routeDrawer', 'route', 'Read hidden route chart', caseLocations.route.x, caseLocations.route.z, 2, .85, 2);
+    document('channelCard', 'codes', 'Read relay channel card', caseLocations.codes.x, caseLocations.codes.z, 1, 1.07, 1);
     terminal('replay', 'Reconstruct security archive', 1.0, 2);
-    terminal('relay', 'Open dead-letter relay', 1.0, 2);
+    terminal('relay', 'Open bridge relay', 1.0, 2);
     terminal('tally', 'Compare the cargo records', .8, 3);
     collect('diagram', 'Read ship diagrams', 5.12, 23.17, 1, 'intel', .63, () => { this.recordEvidence('plans', { optional: true }); this.showDocument('plans'); });
     collect('card', 'Take security access card', -4.7, 25.33, 1, 'intel', 1.02, () => this.getIntel('Security access card acquired', true));
-    document('engineLog', 'engine', 'Read auxiliary load monitor', 6.55, 7.7, 1, 1.05, 1, true, 'terminal');
+    document('engineLog', 'engine', 'Read engine-room log', 6.55, 7.7, 1, 1.05, 1, true, 'terminal');
     document('manifest', 'manifest', 'Read cargo manifest', caseLocations.manifest.x, caseLocations.manifest.z, 0, .2, 3, false, 'cargo');
     document('seal', 'seal', 'Inspect seal records', caseLocations.seal.x, caseLocations.seal.z, 0, .2, 3, false, 'cargo');
     collect('overwatch', 'Record container serials', -9.75, -26.8, 0, 'intel', 3.32,
@@ -598,9 +603,9 @@ export class Game {
       this.ground = heights[surveyLadderLanding.deck];
     }, () => this.catwalk);
     const people = [
-      { id: 'crew', name: 'Release Ivo Sen', x: .3, z: 8.5, deck: 1 as const, line: 'SEN: They took the captain upstairs. I can tell you what I saw.' },
-      { id: 'crew2', name: 'Release Mara Venn', x: 5.7, z: 25.3, deck: 1 as const, line: 'MARA: I hid the deck plans by my bunk. The people they brought aboard aren’t on the crew roll.' },
-      { id: 'captain', name: 'Rescue Captain Vale', x: -4.5, z: 10.5, deck: 2 as const, line: 'VALE: Take my credentials. Find the recalled consignment before they reach Breakwater Nine.' },
+      { id: 'crew', name: 'Release the chief engineer', x: .3, z: 8.5, deck: 1 as const, line: 'ENGINEER: They took the captain to the bridge. The deckhand saw who they brought aboard.' },
+      { id: 'crew2', name: 'Release the deckhand', x: 5.7, z: 25.3, deck: 1 as const, line: 'DECKHAND: I brought meals to twelve passengers. None of them were on the ship’s list.' },
+      { id: 'captain', name: 'Rescue the captain', x: -4.5, z: 10.5, deck: 2 as const, line: 'CAPTAIN: There’s a machine in cargo that can erase the passengers from the port’s records. Take my credentials and find the container I marked.' },
     ];
     for (const person of people as { id: Person; name: string; x: number; z: number; deck: Deck; line: string }[]) {
       const figure = hostage(this.world, person.x, person.z, person.deck, person.id === 'captain');
@@ -617,14 +622,14 @@ export class Game {
         this.audio.release(figure.root.position);
         this.comms(person.line, true);
         if (person.id === 'crew') this.advance(2);
-        if (person.id === 'crew2') { this.save.stats.optional++; this.persist(); this.toast('Mara released · Speak with her'); }
+        if (person.id === 'crew2') { this.save.stats.optional++; this.persist(); this.toast('Deckhand released · Ask what she saw'); }
         if (person.id === 'captain') {
           this.recordEvidence('voyage', { count: false, checkpoint: false });
           this.advance(3);
-          this.toast('Vale’s bridge orders filed · I to read', 5);
+          this.toast('Captain’s orders filed · I for case board', 5);
         }
       }, () => person.id === 'crew' ? this.flags.includes('brig') : person.id === 'captain' ? this.save.mission === 2 : this.save.mission >= 1);
-      this.item({ id: `talk-${person.id}`, text: `Talk to ${contacts[person.id].name}`, x: person.x, z: person.z, deck: person.deck,
+      this.item({ id: `talk-${person.id}`, text: `Talk to the ${contacts[person.id].role.toLowerCase()}`, x: person.x, z: person.z, deck: person.deck,
         available: () => this.flags.includes(person.id), act: () => this.openInterview(person.id) });
     }
     const device = prop(this.world, 7.31, -51.23, 0, 'signal', .11);
@@ -640,7 +645,7 @@ export class Game {
   private recordEvidence(id: EvidenceId, { optional = false, count = true, checkpoint = true } = {}) {
     if (this.save.caseFile.evidence.includes(id)) return;
     this.save.caseFile.evidence.push(id);
-    if (count) this.getIntel('Filed in the intelligence dossier', optional);
+    if (count) this.getIntel(`${evidence[id].title} filed · I for case board`, optional);
     if (checkpoint) this.persist();
   }
   private recoverRadio() {
@@ -648,13 +653,13 @@ export class Game {
     this.addFlag('radio');
     this.recordEvidence('radio', { count: false, checkpoint: false });
     this.advance(1);
-    this.comms('INTERCEPT: The passengers are on the second ledger. Keep the first clean for Port Alder.', true);
-    this.toast('Field glass available · G  /  Dossier · I', 6);
+    this.comms('INTERCEPT: Keep the extra passengers off the official list.', true);
+    this.toast('First clue filed · I for case board / G for field glass', 6);
   }
-  private showDossier(tab: (typeof field.tabs)[number]) {
+  private showDossier(tab: (typeof field.tabs)[number], selected?: EvidenceId) {
     this.pauseFor('case');
     const [objective, hint] = this.objective();
-    field.dossier(this.save, tab, objective, hint);
+    field.dossier(this.save, tab, objective, hint, selected);
   }
   private showDocument(id: EvidenceId) {
     this.pauseFor('case');
@@ -680,10 +685,10 @@ export class Game {
       return;
     }
     this.recordEvidence(station.result, { optional: id !== 'tally', checkpoint: id !== 'tally' });
-    if (id === 'relay') this.comms('GREYHAVEN DISPATCH: Run Undertow at Breakwater Nine. Transfer the auditors before daylight.', true);
+    if (id === 'relay') this.comms('DISPATCH: Transfer the twelve at the private dock. Erase their names before they reach shore.', true);
     if (id === 'tally') {
       this.advance(4);
-      this.comms('CONTROL: CR–07 confirmed. The forward gate is yours. Undertow is entering its isolation window.', true);
+      this.comms('CONTROL: CR–07 confirmed. Open the forward gate and shut down the machine before the countdown ends.', true);
     }
     this.showDocument(station.result);
   }
@@ -768,13 +773,13 @@ export class Game {
     if (m === 1) return [missions[1].objective, 'Reach the holding room past the galley.', { x: 0, z: this.flags.includes('brig') ? 8.5 : 11.1, deck: 1 }];
     if (m === 2 && this.save.deck === 1) return ['Return to the weather deck', 'Follow the port corridor to the stern stair.', { x: -10.65, z: 23.2, deck: 1 }];
     if (m === 2 && this.save.deck === 0) return ['Reach the bridge', missions[2].hint, { x: 9.95, z: 22.35, deck: 0 }];
-    if (m === 2) return [missions[2].objective, 'Captain Vale is held inside the wheelhouse.', { x: -4.5, z: 10.5, deck: 2 }];
+    if (m === 2) return [missions[2].objective, 'The captain is held inside the wheelhouse.', { x: -4.5, z: 10.5, deck: 2 }];
     if (m === 3 && this.save.deck === 2) return ['Reach the container deck', 'Descend the starboard stair to the cargo gate.', { x: 9.95, z: 9.6, deck: 2 }];
     if (m === 3 && !this.flags.includes('cargoGate')) return ['Open the container deck', 'Use the captain’s credentials at the starboard gate.', { x: 9.3, z: 2.7, deck: 0 }];
     if (m === 3) {
       if (!this.flags.includes('manifest')) return [missions[3].objective, caseLocations.manifest.hint, caseLocations.manifest];
       if (!this.flags.includes('seal')) return [missions[3].objective, caseLocations.seal.hint, caseLocations.seal];
-      return ['Verify the recalled consignment', 'Compare the seal card and manifest at the port tally station.', caseLocations.tally];
+      return ['Identify the container', 'Match the seal code to a container number at the port tally station.', caseLocations.tally];
     }
     if (this.flags.includes('disarmed')) return ['Reach extraction', 'Follow the bow lights and activate the beacon.', { x: .4, z: -58.2, deck: 0 }];
     return [missions[4].objective, missions[4].hint, this.flags.includes('restricted') ? { x: 7.31, z: -51.23, deck: 0 } : { x: 7.53, z: -42.2, deck: 0 }];
@@ -819,7 +824,7 @@ export class Game {
       this.recordEvidence('device', { count: false });
       this.resume();
       this.toast('Device isolated · Move to extraction', 5);
-      this.comms('CONTROL: Undertow is offline. Its cache has the twelve names and Greyhaven’s transfer berth.', true);
+      this.comms('CONTROL: Machine offline. You have the passenger list and the pickup location. Take the evidence to the bow beacon.', true);
     } else this.showPuzzle();
   }
   extract() {
