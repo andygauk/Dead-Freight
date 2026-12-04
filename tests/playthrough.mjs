@@ -7,7 +7,7 @@ import { build } from 'vite';
 
 const dist = await mkdtemp(join(tmpdir(), 'dead-freight-test-'));
 const baseUrl = new URL('https://dead-freight.test/Dead-Freight/');
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.glb': 'model/gltf-binary', '.woff2': 'font/woff2', '.woff': 'font/woff' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.glb': 'model/gltf-binary', '.woff2': 'font/woff2', '.woff': 'font/woff', '.mp3': 'audio/mpeg' };
 let browser;
 try {
   await build({
@@ -75,6 +75,16 @@ try {
     };
   });
   await page.getByRole('button', { name: 'New Operation' }).click();
+  await page.getByRole('heading', { name: 'Mission Briefing' }).waitFor();
+  await page.getByText('This is Control.', { exact: false }).waitFor();
+  assert.equal(await page.evaluate(() => document.pointerLockElement), null);
+  assert.equal(await page.evaluate(() => localStorage.getItem('dead-freight.checkpoint.v2')), null);
+  const [briefingTrack] = await page.locator('.briefing-content audio').elementHandles();
+  if (briefingTrack) await page.waitForFunction(track => track.currentTime > 0 && !track.paused, briefingTrack);
+  await page.keyboard.press('Escape');
+  if (briefingTrack) assert.equal(await briefingTrack.evaluate(track => track.paused), true);
+  await page.getByRole('button', { name: 'New Operation' }).click();
+  await page.getByRole('button', { name: 'Begin Insertion' }).click();
   await page.keyboard.press('Space');
   await page.waitForFunction(() => document.pointerLockElement?.tagName === 'CANVAS');
   assert.deepEqual(await page.evaluate(() => window.captureAttempts), [true, false]);
@@ -481,6 +491,7 @@ try {
   await page.getByRole('heading', { name: 'Operation Complete' }).waitFor();
   await page.getByRole('button', { name: 'Main Menu' }).click();
   await page.getByRole('button', { name: 'New Operation' }).click();
+  await page.getByRole('button', { name: 'Begin Insertion' }).click();
   await page.keyboard.press('Space');
   await page.evaluate(() => {
     const g = window.testGame;
@@ -591,6 +602,7 @@ try {
     testGame.renderer.domElement.requestPointerLock = () => Promise.reject(new DOMException('Capture denied', 'NotAllowedError'));
   });
   await page.getByRole('button', { name: 'New Operation' }).click();
+  await page.getByRole('button', { name: 'Begin Insertion' }).click();
   await page.keyboard.press('Space');
   await page.getByText('Mouse capture was blocked. Resume to try again.').waitFor();
   await page.getByRole('button', { name: 'Use Keyboard Camera' }).click();
@@ -616,6 +628,7 @@ try {
   await page.getByRole('button', { name: 'Main Menu' }).click();
   await page.getByLabel('Difficulty').selectOption('Operative');
   await page.getByRole('button', { name: 'New Operation' }).click();
+  await page.getByRole('button', { name: 'Begin Insertion' }).click();
   await page.keyboard.press('Space');
   await page.getByRole('button', { name: 'Use Keyboard Camera' }).click();
   await page.evaluate(() => {

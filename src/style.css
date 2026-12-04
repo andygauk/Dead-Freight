@@ -743,6 +743,41 @@ kbd {
 .panel .outline {
   width: 100%;
 }
+.briefing-overlay { background: #07121bed; }
+.briefing-panel {
+  display: grid;
+  grid-template-columns: minmax(180px, .75fr) minmax(0, 1.25fr);
+  width: min(100%, 1010px);
+  min-height: min(440px, 100%);
+  padding: 0;
+  border-color: #66848e;
+  border-top-color: #e97458;
+}
+.briefing-ship {
+  display: flex;
+  flex-direction: column;
+  justify-content: end;
+  gap: .25rem;
+  padding: clamp(16px, 3vw, 32px);
+  border-right: 1px solid #66848e55;
+  background: linear-gradient(0deg, #081923f5, #08192305 72%), url("/night-watch.webp") 72% center/cover no-repeat;
+}
+.briefing-ship span { font: 700 1.6rem/1 var(--display); letter-spacing: .06em; }
+.briefing-ship small { color: #a6bfcb; font: 500 .67rem/1.4 var(--mono); letter-spacing: .12em; }
+.briefing-content { display: grid; align-content: center; gap: 19px; padding: clamp(20px, 3.7vw, 43px); }
+.briefing-content header p { margin: 0; color: #a0c9c4; }
+.briefing-content h2 { margin: 7px 0 0; font-size: clamp(2.1rem, 5.4vw, 4.3rem); }
+.briefing-content h2:focus { outline: none; }
+.briefing-transcript { display: grid; gap: .7rem; border-left: 2px solid #5d8988; padding-left: 1rem; }
+.briefing-transcript p { margin: 0; color: #e1edec; font-size: clamp(1rem, 1.6vw, 1.2rem); line-height: 1.45; }
+.briefing-content audio { color-scheme: dark; width: 100%; height: 43px; }
+.briefing-content .briefing-error { margin: 0; color: #f2b08c; }
+.briefing-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.briefing-actions .primary, .briefing-actions .outline { width: auto; }
+@media (max-width: 660px) {
+  .panel.briefing-panel { grid-template-columns: 1fr; padding: 0; }
+  .briefing-ship { min-height: 110px; border-right: 0; border-bottom: 1px solid #66848e55; background-position: center, 65% 45%; }
+}
 .control-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

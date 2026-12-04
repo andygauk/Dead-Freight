@@ -25,7 +25,7 @@ import * as field from './case-ui';
 import { magnifications, opticalFov, surveyPlate } from './optics';
 
 const { byId, overlay } = ui;
-type Mode = 'menu' | 'settings' | 'controls' | 'play' | 'pause' | 'map' | 'log' | 'puzzle' | 'failure' | 'results' | 'insertion' | 'extraction' | 'case' | 'interview';
+type Mode = 'menu' | 'settings' | 'controls' | 'briefing' | 'play' | 'pause' | 'map' | 'log' | 'puzzle' | 'failure' | 'results' | 'insertion' | 'extraction' | 'case' | 'interview';
 const arrowKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
 const inputMovement = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'];
 const hud = byId('hud');
@@ -73,6 +73,7 @@ export class Game {
   private interviewReplyAt = -100;
   private interviewDrawAt = 0;
   private crouchCamera = 0;
+  private briefingAudio?: HTMLAudioElement;
   items: Item[] = [];
   hostages: { flag: Person; figure: Figure; role: CharacterRole; releaseAt?: number }[] = [];
   effects: { object: T.Object3D; expires: number }[] = [];
@@ -224,6 +225,14 @@ export class Game {
       }
       this.keys.add(e.code);
       if (e.repeat) return;
+      if (this.mode === 'briefing') {
+        if (e.code === 'Escape') { e.preventDefault(); this.showMenu(); }
+        if (e.code === 'Space' && e.target instanceof HTMLElement && !e.target.closest('button, audio')) {
+          e.preventDefault();
+          this.newOperation();
+        }
+        return;
+      }
       if (this.mode === 'extraction' && (e.code === 'Space' || e.code === 'Escape')) { e.preventDefault(); this.showResults(); return; }
       if (this.mode === 'insertion' && (e.code === 'Space' || e.code === 'Escape')) { this.beginPlay(); return; }
       if (this.mode === 'map' && (e.code === 'KeyM' || e.code === 'Escape')) { this.resume(); return; }
@@ -286,7 +295,8 @@ export class Game {
       const button = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
       if (!button || button.disabled) return;
       switch (button.dataset.action) {
-        case 'new': this.newOperation(); break;
+        case 'new': this.showBriefing(); break;
+        case 'insert': if (this.mode === 'briefing') this.newOperation(); break;
         case 'continue':
           if (this.checkpoint?.complete) { this.load(this.checkpoint); this.showResults(); }
           else if (this.checkpoint) { this.load(this.checkpoint); this.resume(); }
@@ -356,10 +366,12 @@ export class Game {
       } else this.captureFailed = true;
     } finally {
       this.capturePending = false;
+      if (document.pointerLockElement === canvas) this.hasLock = true;
     }
     if (this.captureFailed && this.playing) this.pause('Mouse capture was blocked. Resume to try again.');
   }
   showMenu() {
+    this.stopBriefing();
     this.pauseFor('menu');
     this.audio.volume(0);
     ui.menu(this.checkpoint, this.settings, this.audio.audioEnabled);
@@ -427,7 +439,25 @@ export class Game {
     this.updateHud();
     if (this.captureFailed) this.pause('Mouse capture was blocked. Resume to try again.');
   }
+  private showBriefing() {
+    this.pauseFor('briefing');
+    const track = ui.briefingScreen();
+    if (!track) return;
+    this.briefingAudio = track;
+    track.volume = this.settings.volume;
+    track.muted = !this.audio.audioEnabled;
+    const error = overlay.querySelector<HTMLElement>('.briefing-error')!;
+    track.addEventListener('error', () => { error.hidden = false; });
+    if (!track.muted && track.volume > 0) void track.play().catch(() => {
+      // If autoplay is blocked, the player can still start it with the audio controls.
+    });
+  }
+  private stopBriefing() {
+    this.briefingAudio?.pause();
+    this.briefingAudio = undefined;
+  }
   newOperation() {
+    this.stopBriefing();
     this.keyboardCamera = false;
     this.load(fresh(this.settings.difficulty));
     this.persist();
