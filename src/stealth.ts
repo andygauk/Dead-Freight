@@ -222,7 +222,7 @@ export function updateGuards(game: Game, dt: number) {
             const end = game.eye.clone();
             if (!hit) end.add(new T.Vector3((Math.random() - .5) * 3 + .3, .15, (Math.random() - .5) * 2));
             game.trace(eye, end, '#f4a771', .13);
-            game.audio.gun(eye, false);
+            game.audio.incomingFire(eye, !hit);
             game.emitNoise(at, deck, 21, guard.spec.id);
             if (hit) game.damage(9 + tier * 2 + (guard.spec.weapon === 'rifle' || guard.spec.weapon === 'scope' ? 4 : 0), at);
             if (tier >= 1) guard.target = cover(game, guard);

@@ -22,11 +22,14 @@ Open the standalone HTML or the locally served static build in a desktop browser
 | Switch perspective | Space |
 | Sprint / crouch | Shift / Ctrl |
 | Interact / melee / reload | E / F / R |
+| Use a stored health supply | H |
 | Select weapon | 1–4 |
 | Ship map / mission log / case board | M / Tab / I |
 | Field glass | G after recovering a patrol radio |
 | Optical zoom / steady optics | `[` and `]` or mouse wheel / X or right click |
 | Pause or release the mouse | Esc |
+
+With the Heron M7 equipped, **Space** cycles through third person, first person, and the scope. Pick up health supplies with **E** at any health level. **H** uses the oldest supply when injured, and the supply count carries forward with checkpoints.
 
 ## Develop locally
 

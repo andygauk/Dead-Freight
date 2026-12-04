@@ -291,13 +291,18 @@ try {
     interact('crewAccess', -10.65, 30.5);
     go(-10.65, 22.61, 'crew staircase');
     check(g.save.deck === 1, 'Entered crew deck');
-    if (quiet && !live) {
+    if (!quiet || !live) {
       go(-9.1, 22.61, 'clear the stairs');
       go(-9.1, 24.54, 'galley entrance');
       go(-6.65, 24.54, 'galley watch board');
-      interact('watchBoard', -5.55, 24.93);
-      check(g.save.caseFile.evidence.includes('roster'), 'Galley watch discrepancy is filed');
-      closeCase();
+      if (quiet) {
+        interact('watchBoard', -5.55, 24.93);
+        check(g.save.caseFile.evidence.includes('roster'), 'Galley watch discrepancy is filed');
+        closeCase();
+      } else {
+        interact('food', -5.82, 25.37);
+        check(g.save.health === 100 && g.save.healthSupplies.join() === 'food', 'Rations can be packed at full health');
+      }
       go(-9.1, 24.54, 'galley return');
       go(-9.1, 19.41, 'port passage entrance');
     }
@@ -328,6 +333,10 @@ try {
     interact('crew', .3, 8.5);
     check(g.save.mission === 2 && g.save.stats.rescues === (quiet ? 2 : 1) && g.checkpoint.health === g.save.health, 'Crew checkpoint');
     check(g.hostages[0].releaseAt === g.activeClock && g.hostages[0].figure.root.visible, 'Released engineer reacts in the scene');
+    if (!quiet) {
+      check(g.checkpoint.healthSupplies.join() === 'food', 'Stored rations are recorded at the next checkpoint');
+      window.healthRecord = structuredClone(g.checkpoint);
+    }
     if (quiet) {
       interact('talk-crew', .3, 8.5);
       question('sen-relay');
@@ -483,7 +492,7 @@ try {
     return { mission: g.save.mission + 1, stats: g.save.stats, danger: g.save.danger, dispatch: g.save.caseFile.evidence.includes('deadletter') };
   };
   const result = await page.evaluate(playthrough, { quiet: false });
-  const recovery = await page.evaluate(() => ({ cargo: window.cargoRecord, isolation: window.isolationRecord, disarmed: window.disarmedRecord }));
+  const recovery = await page.evaluate(() => ({ health: window.healthRecord, cargo: window.cargoRecord, isolation: window.isolationRecord, disarmed: window.disarmedRecord }));
   await page.getByRole('heading', { name: 'Operation Complete' }).waitFor();
   assert(result.mission === 5 && result.stats.rescues === 2 && result.danger > 5);
   await page.getByRole('heading', { name: 'The witnesses go first' }).waitFor();
@@ -520,13 +529,18 @@ try {
     check(patrol.state === 'Investigating', 'Guards investigate nearby enemy noise');
     patrol.yaw = Math.PI;
     const savedRandom = Math.random;
+    const incomingFire = g.audio.incomingFire;
+    let incomingReports = 0;
+    g.audio.incomingFire = (...args) => { incomingReports++; incomingFire.apply(g.audio, args); };
     Math.random = () => .02;
     try {
       for (let i = 0; i < 66; i++) g.simulate(.05);
     } finally {
       Math.random = savedRandom;
+      g.audio.incomingFire = incomingFire;
     }
     check(g.save.danger > 0 && g.save.health < 100, 'Sighting raises danger and enemy engagement causes damage');
+    check(incomingReports > 0, 'A guard firing at the player uses the incoming-fire sound');
     g.addDanger(90);
     g.simulate(.05);
     check(g.tier === 4 && g.guardList.some(unit => unit.spec.tier === 4 && unit.active), 'Lockdown mobilizes reserve guards');
@@ -538,10 +552,13 @@ try {
     check(g.interaction?.id === 'loot-spotter', 'Scoped rifle can be recovered');
     g.interaction.act();
     g.select(3);
-    g.perspective = 2;
+    g.perspective = 0;
   });
   await page.keyboard.press('Space');
+  assert.equal(await page.evaluate(() => testGame.perspective), 1);
+  await page.keyboard.press('Space');
   assert.equal(await page.evaluate(() => testGame.perspective), 3);
+  assert(await page.evaluate(() => !document.querySelector('#scope').hidden && document.querySelector('#reticle').hidden));
   const optic = await page.evaluate(() => {
     const g = testGame;
     g.updateCamera(.045);
@@ -551,6 +568,15 @@ try {
     return { openingFov, fov: g.camera.fov, hidden: !g.viewWeapon.visible && !g.spy.root.visible, label: document.querySelector('#scopeReadout').textContent };
   });
   assert(optic.hidden && optic.openingFov > optic.fov && optic.fov < 26 && optic.label.includes('3×'));
+  assert.deepEqual(await page.evaluate(() => {
+    const g = window.testGame;
+    const render = g.renderer.render;
+    const passes = [];
+    g.renderer.render = scene => passes.push(scene === g.view ? 'weapon' : 'world');
+    try { g.frame(performance.now()); }
+    finally { g.renderer.render = render; }
+    return passes;
+  }), ['world']);
   await page.keyboard.press('BracketRight');
   await page.keyboard.press('BracketRight');
   await page.keyboard.down('KeyX');
@@ -654,7 +680,7 @@ try {
   await page.getByRole('button', { name: 'Continue Operation' }).click();
   await page.getByRole('heading', { name: 'The record goes public' }).waitFor();
   await page.evaluate(() => {
-    const { caseFile, ...record } = testGame.save;
+    const { caseFile, healthSupplies, ...record } = testGame.save;
     const flags = ['radio', 'crewAccess', 'brig', 'crew', 'bridgeAccess', 'captain', 'cargoGate', 'manifest'];
     const legacy = { ...record, version: 1, mission: 3, complete: false, deck: 0, x: 5.65, z: -12.64, flags };
     localStorage.removeItem('dead-freight.checkpoint.v2');
@@ -663,6 +689,7 @@ try {
   await page.reload();
   await page.getByRole('button', { name: 'Continue Operation' }).click();
   assert.deepEqual(await page.evaluate(() => [testGame.save.version, testGame.save.mission, ...testGame.save.caseFile.evidence]), [2, 3, 'radio', 'manifest', 'voyage']);
+  assert.deepEqual(await page.evaluate(() => testGame.save.healthSupplies), []);
   await page.keyboard.press('i');
   await page.getByRole('heading', { name: 'Intelligence Dossier' }).waitFor();
   await page.getByRole('button', { name: /Evidence/ }).click();
@@ -681,6 +708,16 @@ try {
     await page.waitForFunction(() => testGame.playing);
     assert.deepEqual(await page.evaluate(() => testGame.save), record);
   };
+
+  await continueCheckpoint(recovery.health);
+  assert.equal(await page.locator('#healthSupplies').textContent(), '1');
+  await page.keyboard.press('h');
+  assert.deepEqual(await page.evaluate(() => [testGame.save.health, testGame.save.healthSupplies.length]), [100, 1]);
+  await page.evaluate(() => { testGame.save.health = 48; });
+  await page.keyboard.press('h');
+  assert.deepEqual(await page.evaluate(() => [testGame.save.health, testGame.save.healthSupplies.length, testGame.items.find(item => item.id === 'food').available()]), [78, 0, false]);
+  await page.keyboard.press('h');
+  assert.equal(await page.evaluate(() => testGame.save.health), 78);
 
   await continueCheckpoint(recovery.cargo);
   await page.keyboard.press('i');

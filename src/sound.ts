@@ -142,13 +142,18 @@ export class Sound {
     this.texture(quiet ? .10 : .23, quiet ? 1220 : 2850, quiet ? .35 : .74, p);
     this.texture(quiet ? .035 : .102, quiet ? 2100 : 460, quiet ? .12 : .40, p, quiet);
   }
+  incomingFire(source: Vector3, nearMiss: boolean) {
+    this.texture(.095, 2400, .76, source, true);
+    this.texture(.29, 680, .62, source);
+    if (nearMiss) this.tone(1470, 460, .09, .16);
+  }
   impact(p: Vector3, heavy: boolean) {
     this.texture(heavy ? .31 : .13, heavy ? 405 : 820, heavy ? .42 : .28, p);
     if (heavy) this.texture(.10, 1320, .21, p, true);
   }
   injury() {
-    this.texture(.22, 475, .18);
-    this.tone(103, 65, .16, .09);
+    this.texture(.18, 420, .24);
+    this.tone(108, 54, .19, .14);
   }
   door(p: Vector3) {
     this.texture(.55, 680, .31, p);
@@ -159,7 +164,8 @@ export class Sound {
     this.tone(247, 331, .30, .055);
   }
   radio() {
-    this.texture(.35, 1750, .36, undefined, true);
-    this.tone(470, 360, .16, .06);
+    this.tone(735, 735, .12, .055);
+    this.tone(980, 980, .11, .042, .10);
+    this.texture(.26, 1150, .045);
   }
 }

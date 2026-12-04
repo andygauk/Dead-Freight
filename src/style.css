@@ -383,6 +383,7 @@ select {
   padding: 11px 12px;
 }
 .vitals > div:first-child,
+.health-reserve,
 .danger-label {
   display: flex;
   justify-content: space-between;
@@ -394,6 +395,9 @@ select {
   font: 700 1.12rem var(--display);
   color: #eef8f4;
 }
+.health-reserve { margin-bottom: 8px; }
+.health-reserve span { display: inline-flex; align-items: center; gap: 4px; }
+.health-reserve kbd { padding: 0 3px; }
 .health-track,
 .danger-track {
   background: #334550;

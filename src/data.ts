@@ -20,6 +20,12 @@ export const weapons = {
 } as const;
 export type WeaponId = keyof typeof weapons;
 export type Caliber = typeof weapons[WeaponId]['ammo'];
+export const healthSupplies = {
+  food: { name: 'Galley rations', restores: 30, x: -5.82, z: 25.37, deck: 1, model: 'food', lift: 1.08 },
+  medkit: { name: 'Medical kit', restores: 42, x: 5.2, z: 18.2, deck: 1, model: 'medical', lift: .61 },
+  bowmed: { name: 'Emergency medical kit', restores: 33, x: 10.8, z: -39.1, deck: 0, model: 'medical', lift: .12 },
+} as const;
+export type HealthSupply = keyof typeof healthSupplies;
 export const difficulties = {
   Operative: { damage: .75, awareness: .80, time: 200 },
   Agent: { damage: 1, awareness: 1, time: 160 },
@@ -32,13 +38,13 @@ export type Settings = typeof settingsDefaults;
 export type Stats = { seconds: number; kills: number; rescues: number; intel: number; shots: number; hits: number; optional: number };
 export type Save = {
   version: 2; caseFile: CaseFile; mission: number; x: number; z: number; deck: Deck; yaw: number;
-  health: number; danger: number; flags: string[]; dead: string[];
+  health: number; healthSupplies: HealthSupply[]; danger: number; flags: string[]; dead: string[];
   slots: (WeaponId | null)[]; selected: number; mags: Partial<Record<WeaponId, number>>;
   reserve: Record<Caliber, number>; stats: Stats; difficulty: Difficulty; time: number;
   visited: string[]; seed: number; drops: [string, number, number, Deck][]; complete?: boolean;
 };
 export function fresh(difficulty: Difficulty): Save {
-  return { version: 2, caseFile: { evidence: [], interviews: [] }, mission: 0, x: 0, z: 34, deck: 0, yaw: 0, health: 100, danger: 0,
+  return { version: 2, caseFile: { evidence: [], interviews: [] }, mission: 0, x: 0, z: 34, deck: 0, yaw: 0, health: 100, healthSupplies: [], danger: 0,
     flags: [], dead: [], slots: ['hush', null, null, null], selected: 0, mags: { hush: 8 },
     reserve: { '9 mm': 16, '.45': 0, '6.8 mm': 0, '7.62 mm': 0 },
     stats: { seconds: 0, kills: 0, rescues: 0, intel: 0, shots: 0, hits: 0, optional: 0 },
@@ -46,10 +52,12 @@ export function fresh(difficulty: Difficulty): Save {
 }
 export const saveKey = 'dead-freight.checkpoint.v2';
 const legacySaveKey = 'dead-freight.checkpoint.v1';
-type LegacySave = Omit<Save, 'version' | 'caseFile'> & { version: 1 };
-export function readCheckpoint() {
-  const current = read<Save>(saveKey);
-  if (current?.version === 2 && Array.isArray(current.caseFile?.evidence) && Array.isArray(current.caseFile.interviews)) return current;
+type LegacySave = Omit<Save, 'version' | 'caseFile' | 'healthSupplies'> & { version: 1 };
+type StoredSave = Omit<Save, 'healthSupplies'> & { healthSupplies?: HealthSupply[] };
+export function readCheckpoint(): Save | undefined {
+  const current = read<StoredSave>(saveKey);
+  if (current?.version === 2 && Array.isArray(current.caseFile?.evidence) && Array.isArray(current.caseFile.interviews))
+    return { ...current, healthSupplies: current.healthSupplies ?? [] };
   const old = read<LegacySave>(legacySaveKey);
   if (old?.version !== 1 || !Array.isArray(old.flags)) return undefined;
   const mapped: [string, EvidenceId][] = [
@@ -58,7 +66,7 @@ export function readCheckpoint() {
   ];
   const evidence = mapped.filter(([flag]) => old.flags.includes(flag)).map(([, id]) => id);
   if (old.mission >= 4) evidence.push('match');
-  return { ...old, version: 2, caseFile: { evidence, interviews: [] } } satisfies Save;
+  return { ...old, version: 2, caseFile: { evidence, interviews: [] }, healthSupplies: [] };
 }
 export const settingsKey = 'dead-freight.settings.v1';
 export function read<T>(key: string): T | undefined {
@@ -70,7 +78,7 @@ export function write(key: string, value: unknown) {
 export const controls = [
   ['W A S D', 'Move'], ['Mouse / ↑ ↓ ← →', 'Look and aim'], ['Left mouse', 'Fire'],
   ['Right mouse', 'Steady aim'], ['SPACE', 'Cycle perspective'], ['SHIFT', 'Sprint'], ['CTRL', 'Crouch'],
-  ['E', 'Interact'], ['F', 'Melee'], ['R', 'Reload'], ['1–4', 'Select weapon'], ['M', 'Ship map'],
+  ['E', 'Interact'], ['F', 'Melee'], ['R', 'Reload'], ['H', 'Use a health supply'], ['1–4', 'Select weapon'], ['M', 'Ship map'],
   ['TAB', 'Mission log'], ['I', 'Investigation case board'], ['G', 'Field glass'],
   ['[ ] / Mouse wheel', 'Optical magnification'], ['X', 'Steady optics'], ['ESC', 'Pause'],
 ];

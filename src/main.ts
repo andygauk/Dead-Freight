@@ -12,7 +12,7 @@ import * as T from 'three';
 import { World, ramps, bounds } from './world';
 import { Figure, Guard, guardDefinitions, helicopter, weaponModel } from './actors';
 import { Sound } from './sound';
-import { difficulties, fresh, heights, missions, deckNames, read, readCheckpoint, saveKey, settingsDefaults, settingsKey, states, weapons, write, type Deck, type Difficulty, type Save, type Settings, type WeaponId } from './data';
+import { difficulties, fresh, healthSupplies, heights, missions, deckNames, read, readCheckpoint, saveKey, settingsDefaults, settingsKey, states, weapons, write, type Deck, type Difficulty, type HealthSupply, type Save, type Settings, type WeaponId } from './data';
 import { paintMap, region, snapshot, type Point, type Signal } from './intel';
 import { hostage, prop, type Item } from './mission';
 import { updateGuards, type Noise } from './stealth';
@@ -58,7 +58,6 @@ export class Game {
   private switchAt = -100;
   private previousYaw = 0;
   private aimCamera = 0;
-  private opticalBlend = 0;
   private steadyBlend = 0;
   private zoomIndex = 0;
   private fieldGlass = false;
@@ -221,7 +220,7 @@ export class Game {
     });
     addEventListener('keydown', e => {
       if (this.playing || this.mode === 'puzzle' || this.mode === 'insertion') {
-        if (inputMovement.includes(e.code) || arrowKeys.includes(e.code) || ['Space','Tab','KeyM','KeyE','KeyF','KeyR','KeyI','KeyG','KeyX','BracketLeft','BracketRight','Escape'].includes(e.code)) e.preventDefault();
+        if (inputMovement.includes(e.code) || arrowKeys.includes(e.code) || ['Space','Tab','KeyM','KeyE','KeyF','KeyR','KeyH','KeyI','KeyG','KeyX','BracketLeft','BracketRight','Escape'].includes(e.code)) e.preventDefault();
       }
       this.keys.add(e.code);
       if (e.repeat) return;
@@ -255,8 +254,12 @@ export class Game {
       switch (e.code) {
         case 'Space':
           if (this.fieldGlass) this.toggleGlass();
-          else this.perspective = (this.perspective + 1) % (this.equipped === 'scope' ? 4 : 3);
+          else if (this.perspective === 0) this.perspective = 1;
+          else if (this.perspective === 1) this.perspective = this.equipped === 'scope' ? 3 : 2;
+          else this.perspective = 0;
+          this.hudAt = 0;
           this.updateCamera(0);
+          this.updateHud();
           break;
         case 'KeyI': this.showDossier('Case Board'); break;
         case 'KeyG': this.toggleGlass(); break;
@@ -276,6 +279,7 @@ export class Game {
           break;
         case 'KeyF': this.melee(); break;
         case 'KeyR': this.reload(); break;
+        case 'KeyH': this.useHealthSupply(); break;
         case 'KeyM': this.showMap(this.save.deck); break;
         case 'Tab': {
           this.pauseFor('log');
@@ -472,7 +476,7 @@ export class Game {
   load(record: Save) {
     this.save = structuredClone(record);
     this.pitch = -.055;
-    this.zoomIndex = this.opticalBlend = this.steadyBlend = 0;
+    this.zoomIndex = this.steadyBlend = 0;
     this.fieldGlass = this.surveyReady = false;
     this.hudAt = 0;
     this.perspective = this.recoil = this.reloadAt = this.damageFlash = this.activeClock = 0;
@@ -586,9 +590,14 @@ export class Game {
     }, () => this.save.mission === 4);
     const collect = (id: string, text: string, x: number, z: number, deck: Deck, type: string, lift: number, act: () => void, condition?: () => boolean) =>
       I(id, text, x, z, deck, () => { this.addFlag(id); act(); }, condition, prop(this.world, x, z, deck, type, lift));
-    collect('food', 'Eat galley rations', -5.82, 25.37, 1, 'food', 1.08, () => this.heal(30, 'Galley rations'), () => this.save.health < 100);
-    collect('medkit', 'Use medical kit', 5.2, 18.2, 1, 'medical', .61, () => this.heal(42, 'Medical kit'), () => this.save.health < 100);
-    collect('bowmed', 'Use emergency medical kit', 10.8, -39.1, 0, 'medical', .12, () => this.heal(33, 'Emergency kit'), () => this.save.health < 100);
+    for (const id of Object.keys(healthSupplies) as HealthSupply[]) {
+      const { name, x, z, deck, model, lift } = healthSupplies[id];
+      collect(id, `Pack ${name.toLowerCase()}`, x, z, deck, model, lift, () => {
+        this.save.healthSupplies.push(id);
+        this.hudAt = 0;
+        this.toast(`${name} stored · H to use`);
+      });
+    }
     I('spareRadio', 'Recover spare patrol radio', spareRadio.x, spareRadio.z, spareRadio.deck, () => this.recoverRadio(),
       () => this.save.mission === 0, prop(this.world, spareRadio.x, spareRadio.z, spareRadio.deck, 'radio', 1.03));
     collect('dressing', 'Take crew dressing kit', 3.04, 20.1, 1, 'medical', .30, () => {
@@ -754,10 +763,14 @@ export class Game {
     this.toast(text);
     this.audio.tone(435, 605, .15, .088);
   }
-  heal(amount: number, label: string) {
-    this.save.health = Math.min(100, this.save.health + amount);
+  private useHealthSupply() {
+    if (!this.save.healthSupplies.length) { this.toast('No health supplies stored'); return; }
+    if (this.save.health >= 100) { this.toast('Health is full'); return; }
+    const { name, restores } = healthSupplies[this.save.healthSupplies.shift()!];
+    this.save.health = Math.min(100, this.save.health + restores);
     this.save.stats.optional++;
-    this.toast(label + ' used');
+    this.hudAt = 0;
+    this.toast(`${name} used`);
     this.audio.tone(220, 390, .2, .11);
   }
   drop(id: string, x: number, z: number, deck: Deck) {
@@ -893,8 +906,11 @@ export class Game {
       this.save.slots[0] = this.save.slots[0] === 'hush' ? 'sidearm' : 'hush';
     this.save.selected = index;
     this.reloadAt = 0;
-    if (this.perspective === 3 && this.equipped !== 'scope') this.perspective = 2;
+    if (this.perspective >= 2) this.perspective = this.equipped === 'scope' ? 3 : 2;
     this.mount();
+    this.hudAt = 0;
+    this.updateCamera(0);
+    this.updateHud();
     this.switchAt = this.activeClock;
     this.spy.perform('equip', this.activeClock, .32);
     this.audio.texture(.12, 1300, .14);
@@ -1121,7 +1137,7 @@ export class Game {
     let nearest = Infinity, choice: Item | undefined;
     for (const item of this.items) {
       const live = item.available();
-      if (item.model) item.model.visible = live || (['food','medkit','bowmed','device'].includes(item.id) && !this.flags.includes(item.id));
+      if (item.model) item.model.visible = live || (item.id === 'device' && !this.flags.includes(item.id));
       if (!live || item.deck !== this.save.deck) continue;
       if (this.catwalk && !['ladderDown', 'overwatch'].includes(item.id)) continue;
       const distance = Math.hypot(item.x - this.save.x, item.z - this.save.z);
@@ -1159,10 +1175,9 @@ export class Game {
     let yaw = this.save.yaw, pitch = this.pitch - this.recoil * .28;
     const { damp, lerp } = T.MathUtils;
     const motion = this.settings.motion;
-    this.opticalBlend = snap ? Number(scoped) : damp(this.opticalBlend, Number(scoped), 17, dt);
     this.steadyBlend = snap ? Number(this.steadyOptics) : damp(this.steadyBlend, Number(this.steadyOptics), 9, dt);
     if (scoped && motion) {
-      const sway = motion * this.opticalBlend * lerp(1, .13, this.steadyBlend) * (1 + Math.min(this.speed, 5) * .16);
+      const sway = motion * lerp(1, .13, this.steadyBlend) * (1 + Math.min(this.speed, 5) * .16);
       yaw += Math.sin(this.activeClock * 1.71) * .0029 * sway;
       pitch += Math.sin(this.activeClock * 2.35 + .7) * .0042 * sway;
     }
@@ -1201,20 +1216,19 @@ export class Game {
       this.camera.updateProjectionMatrix();
     }
     this.spy.root.visible = this.perspective === 0;
-    this.viewWeapon.visible = !scoped && this.opticalBlend < .22;
+    this.viewWeapon.visible = this.perspective === 1 || this.perspective === 2;
     const kick = this.recoil * 3;
     const punch = Math.max(0, 1 - (this.activeClock - this.lastMelee) * 3.5);
     this.spy.animate(this.activeClock, this.speed, this.crouch, this.aiming || this.activeClock - this.lastFire < .48, kick, punch, false, dt);
     this.spy.displayBaton(this.flags.includes('baton') && punch > .03);
     const bob = this.speed * .0022 * motion;
-    const stance = this.perspective === 2;
-    const ironSights = stance && this.equipped !== 'scope';
+    const ironSights = this.perspective === 2;
     const reloadProgress = this.reloadAt ? limit((this.activeClock - this.reloadStarted) / (this.reloadAt - this.reloadStarted), 0, 1) : 0;
     const reload = Math.sin(Math.PI * reloadProgress) ** .73;
     const swap = Math.max(0, 1 - (this.activeClock - this.switchAt) / .27) ** 2;
-    this.viewWeapon.position.set(ironSights ? 0 : stance ? .17 : .23 - this.aimCamera * .043,
-      (ironSights ? -.143 : stance ? -.29 : -.27) + Math.sin(this.activeClock * 11) * bob - reload * .17 - swap * .15, -.35 + this.recoil * .65);
-    this.viewWeapon.rotation.set(-kick - reload * .57 - swap * .26, stance ? 0 : -.055, (stance ? 0 : Math.sin(this.activeClock * 6) * bob) + reload * .20);
+    this.viewWeapon.position.set(ironSights ? 0 : .23 - this.aimCamera * .043,
+      (ironSights ? -.143 : -.27) + Math.sin(this.activeClock * 11) * bob - reload * .17 - swap * .15, -.35 + this.recoil * .65);
+    this.viewWeapon.rotation.set(-kick - reload * .57 - swap * .26, ironSights ? 0 : -.055, (ironSights ? 0 : Math.sin(this.activeClock * 6) * bob) + reload * .20);
   }
   updateHud() {
     const [objective, hint, point] = this.objective();
@@ -1226,11 +1240,12 @@ export class Game {
       const health = Math.ceil(this.save.health), danger = Math.floor(this.save.danger);
       byId('health').textContent = String(health);
       byId('healthFill').style.width = health + '%';
+      byId('healthSupplies').textContent = String(this.save.healthSupplies.length);
       byId('danger').textContent = danger + '%';
       byId('dangerFill').style.width = danger + '%';
       byId('alertState').textContent = states[this.tier].toUpperCase();
       byId('deckLabel').textContent = deckNames[this.save.deck].toUpperCase();
-      byId('perspective').textContent = this.fieldGlass ? 'FIELD GLASS' : this.equipped === 'scope' && this.perspective === 2 ? 'RIFLE READY' : cameraNames[this.perspective];
+      byId('perspective').textContent = this.fieldGlass ? 'FIELD GLASS' : cameraNames[this.perspective];
       const gun = this.equipped, spec = weapons[gun], mag = this.save.mags[gun] ?? 0;
       byId('weapon').textContent = spec.name;
       byId('ammo').innerHTML = '<b>' + String(mag).padStart(2, '0') + '</b><span>/ ' + this.save.reserve[spec.ammo] +
@@ -1250,8 +1265,7 @@ export class Game {
     if (this.activeClock >= this.chapterUntil) byId('chapter').hidden = true;
     if (this.activeClock >= this.radioUntil) byId('radio').hidden = true;
     const scope = byId('scope');
-    scope.hidden = this.opticalBlend < .018;
-    scope.style.opacity = this.opticalBlend.toFixed(3);
+    scope.hidden = this.perspective !== 3;
     scope.classList.toggle('hit', this.activeClock < this.hitFlash);
     if (this.perspective === 3) {
       const label = (this.fieldGlass ? 'FIELD GLASS' : 'HERON M7') + ' / ' + this.magnification + '×' + (this.steadyOptics ? ' / STEADY' : '');
@@ -1260,7 +1274,7 @@ export class Game {
         byId('scopeReadout').textContent = label;
       }
     }
-    byId('reticle').hidden = this.perspective === 3 || this.opticalBlend > .32;
+    byId('reticle').hidden = this.perspective === 3;
     byId('reticle').classList.toggle('hit', this.activeClock < this.hitFlash);
     const stress = this.save.health < 30 ? .19 + Math.sin(this.activeClock * 4.3) * .06 : 0;
     byId('damage').style.opacity = String(Math.max(stress, this.damageFlash * .63));
@@ -1421,7 +1435,7 @@ export class Game {
       for (const { figure, flag } of this.hostages) figure.root.visible = flag === 'captain' || crewInView;
       const renderer = this.renderer;
       renderer.render(this.world.scene, this.camera);
-      if (interactive && this.perspective > 0 && this.viewWeapon.visible) {
+      if (interactive && this.viewWeapon.visible) {
         renderer.clearDepth();
         renderer.autoClear = false;
         renderer.render(this.view, this.viewCamera);
